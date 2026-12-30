@@ -32,7 +32,7 @@
     "typecheck": "tsc --noEmit",
     "postinstall": "node node_modules/electron/install.js && electron-builder install-app-deps && node scripts/fix-pty-permissions.js",
     "build:mac": "electron-vite build && MACOS_RELEASE_BUILD=true electron-builder --mac --publish never",
-    "build:mac:unsigned": "electron-vite build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --publish never -c.mac.identity=null -c.mac.forceCodeSigning=false",
+    "build:mac:unsigned": "electron-vite build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --publish never -c.afterPack=scripts/adhoc-sign.js -c.mac.identity=null -c.mac.forceCodeSigning=false",
     "build:win": "electron-vite build && electron-builder --config scripts/electron-builder.windows.cjs --win --x64 --publish never",
     "build:linux": "electron-vite build && electron-builder --linux",
     "build:all": "electron-vite build && electron-builder --mac --win --linux",
@@ -174,7 +174,12 @@
       ],
       "minimumSystemVersion": "12.0",
       "category": "public.app-category.developer-tools",
-      "icon": "resources/icon.png",
+      "icon": "resources/icon.icns",
+      "extendInfo": {
+        "NSDocumentsFolderUsageDescription": "Tesseract needs access to Documents folders that you add as collections.",
+        "NSDownloadsFolderUsageDescription": "Tesseract needs access to Downloads folders that you add as collections.",
+        "NSDesktopFolderUsageDescription": "Tesseract needs access to Desktop folders that you add as collections."
+      },
       "hardenedRuntime": true,
       "forceCodeSigning": true,
       "entitlements": "resources/entitlements.mac.plist",
