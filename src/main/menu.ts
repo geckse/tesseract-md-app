@@ -22,6 +22,14 @@ import { buildTemplate, type MenuActions } from './menu-template'
 import { getAppUpdater } from './updater'
 import type { WindowManager } from './window-manager'
 import type { GraphMenuContext } from '../preload/api'
+import {
+  APP_DESCRIPTION,
+  AUTHOR_NAME,
+  COMPANY_NAME,
+  COMPANY_WEBSITE_URL,
+  MDVDB_REPOSITORY_URL,
+  TESSERACT_REPOSITORY_URL
+} from '../shared/app-metadata'
 
 /** Reference to the WindowManager for sending IPC events to windows. */
 let windowManagerRef: WindowManager | null = null
@@ -140,7 +148,19 @@ function showAbout(): void {
   app.setAboutPanelOptions({
     applicationName: app.name,
     applicationVersion: app.getVersion(),
-    copyright: `© ${new Date().getFullYear()} ${app.name}`
+    copyright: `© ${new Date().getFullYear()} ${COMPANY_NAME}`,
+    credits: [
+      APP_DESCRIPTION,
+      '',
+      `Created by ${AUTHOR_NAME}`,
+      COMPANY_NAME,
+      COMPANY_WEBSITE_URL,
+      '',
+      `Tesseract source: ${TESSERACT_REPOSITORY_URL}`,
+      `mdvdb CLI source: ${MDVDB_REPOSITORY_URL}`
+    ].join('\n'),
+    authors: [AUTHOR_NAME],
+    website: TESSERACT_REPOSITORY_URL
   })
   app.showAboutPanel()
 }

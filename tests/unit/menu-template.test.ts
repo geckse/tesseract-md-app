@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { MenuItemConstructorOptions } from 'electron'
-import { buildTemplate, type MenuActions } from '../../src/main/menu-template'
+import { buildTemplate, DOCS_URL, ISSUES_URL, type MenuActions } from '../../src/main/menu-template'
 import { DEFAULT_GRAPH_MENU_CONTEXT, type MenuState } from '../../src/main/menu-state'
 import type { GraphMenuContext } from '../../src/preload/api'
 
@@ -109,6 +109,25 @@ describe('buildTemplate', () => {
     expect(findById(macTemplate, 'help.check-updates')).toBeNull()
     expect(findById(macTemplate, 'help.about')).toBeNull()
     expect(findById(macTemplate, 'app.check-updates')).not.toBeNull()
+  })
+
+  it('opens documentation and issues in the canonical Tesseract repository', () => {
+    const template = buildTemplate(makeState(), actions)
+    findById(template, 'help.docs')!.click?.(
+      undefined as never,
+      undefined as never,
+      undefined as never
+    )
+    findById(template, 'help.report-issue')!.click?.(
+      undefined as never,
+      undefined as never,
+      undefined as never
+    )
+
+    expect(DOCS_URL).toBe('https://github.com/geckse/tesseract-md-app#readme')
+    expect(ISSUES_URL).toBe('https://github.com/geckse/tesseract-md-app/issues')
+    expect(actions.openExternal).toHaveBeenNthCalledWith(1, DOCS_URL)
+    expect(actions.openExternal).toHaveBeenNthCalledWith(2, ISSUES_URL)
   })
 
   describe('accelerator platform matrix', () => {

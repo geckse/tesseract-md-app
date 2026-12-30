@@ -6,7 +6,9 @@ const mocks = vi.hoisted(() => ({
   setApplicationMenu: vi.fn(),
   buildTemplate: vi.fn(() => []),
   getMenuState: vi.fn((graph: unknown) => ({ graph })),
-  initStore: vi.fn(() => ({ set: vi.fn() }))
+  initStore: vi.fn(() => ({ set: vi.fn() })),
+  setAboutPanelOptions: vi.fn(),
+  showAboutPanel: vi.fn()
 }))
 
 const defaultGraphContext = vi.hoisted(() => ({
@@ -37,8 +39,8 @@ vi.mock('electron', () => ({
   app: {
     name: 'Tesseract',
     getVersion: () => '1.0.0',
-    setAboutPanelOptions: vi.fn(),
-    showAboutPanel: vi.fn()
+    setAboutPanelOptions: mocks.setAboutPanelOptions,
+    showAboutPanel: mocks.showAboutPanel
   },
   shell: { openExternal: vi.fn() }
 }))
@@ -254,5 +256,37 @@ describe('native menu window routing', () => {
 
     expect(openCollectionDocument).toHaveBeenCalledWith('col-1', 'notes/recent.md')
     expect(standalone.webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('shows complete creator, company, app, and mdvdb details in the native About panel', () => {
+    const primary = windowStub(11)
+    const windowManager = {
+      isPopup: () => false,
+      isStandalone: () => false,
+      getPrimaryWindowId: () => 101,
+      getWindow: () => primary,
+      getWindowCollectionId: () => 'col-1',
+      getAllWindows: () => [primary],
+      createWindow: vi.fn(),
+      broadcastToAll: vi.fn()
+    }
+
+    buildAppMenu(windowManager as never)
+    const actions = mocks.buildTemplate.mock.calls.at(-1)?.[1] as { showAbout: () => void }
+    actions.showAbout()
+
+    expect(mocks.setAboutPanelOptions).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationName: 'Tesseract',
+        applicationVersion: '1.0.0',
+        copyright: expect.stringContaining('Industrial Code & Magic GmbH'),
+        authors: ['Marcel "geckse" Claus-Ahrens'],
+        website: 'https://github.com/geckse/tesseract-md-app',
+        credits: expect.stringMatching(
+          /Marcel "geckse" Claus-Ahrens[\s\S]*Industrial Code & Magic GmbH[\s\S]*tesseract-md-app[\s\S]*markdown-vdb/
+        )
+      })
+    )
+    expect(mocks.showAboutPanel).toHaveBeenCalledOnce()
   })
 })

@@ -63,7 +63,8 @@ const mockApi = {
   getTerminalFontSize: vi.fn().mockResolvedValue(14),
   setTerminalFontSize: vi.fn().mockResolvedValue(undefined),
   showConfirmation: vi.fn().mockResolvedValue(true),
-  openPath: vi.fn()
+  openPath: vi.fn(),
+  openExternalUrl: vi.fn().mockResolvedValue(undefined)
 }
 
 // Attach mock api to the existing jsdom window (don't replace window itself)
@@ -467,15 +468,38 @@ describe('Settings component', () => {
     expect(warning.textContent).toContain('Global Settings')
   })
 
-  it('shows app and CLI versions separately in About', async () => {
+  it('shows project, creator, company, and version details in About', async () => {
     activeSection.set('about')
     render(Settings, { props: { onclose: vi.fn() } })
     await new Promise((resolve) => setTimeout(resolve, 10))
 
     expect(screen.getByText('App Version')).toBeTruthy()
     expect(screen.getByText('0.1.0')).toBeTruthy()
-    expect(screen.getByText('CLI Version')).toBeTruthy()
+    expect(screen.getByText('mdvdb CLI Version')).toBeTruthy()
     expect(screen.getByText('1.2.3')).toBeTruthy()
+    expect(screen.getByText('Marcel "geckse" Claus-Ahrens')).toBeTruthy()
+    expect(screen.getByText('Industrial Code & Magic GmbH')).toBeTruthy()
+    expect(screen.getByText('Desktop app repository')).toBeTruthy()
+    expect(screen.getByText('Database engine and CLI repository')).toBeTruthy()
+  })
+
+  it('opens every About link through the external HTTPS API', async () => {
+    activeSection.set('about')
+    render(Settings, { props: { onclose: vi.fn() } })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    await fireEvent.click(screen.getByRole('button', { name: /Tesseract Desktop app repository/ }))
+    await fireEvent.click(
+      screen.getByRole('button', { name: /mdvdb CLI Database engine and CLI repository/ })
+    )
+    await fireEvent.click(screen.getByRole('button', { name: /Industrial Code & Magic GmbH/ }))
+
+    expect(mockApi.openExternalUrl.mock.calls).toEqual([
+      ['https://github.com/geckse/tesseract-md-app'],
+      ['https://github.com/geckse/markdown-vdb'],
+      ['https://industrial-code-and-magic.com']
+    ])
+    expect(mockApi.openPath).not.toHaveBeenCalled()
   })
 
   it('collection view shows annotations for overridden and inherited fields', async () => {

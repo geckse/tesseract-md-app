@@ -311,6 +311,7 @@ vi.mock('@electron-toolkit/utils', () => ({
 // Mock electron shell, clipboard, and BrowserWindow
 const mockShellShowItemInFolder = vi.fn()
 const mockShellOpenPath = vi.fn()
+const mockShellOpenExternal = vi.fn()
 const mockClipboardWriteText = vi.fn()
 const mockFromWebContents = vi.fn()
 const mockShowMessageBox = vi.fn()
@@ -325,7 +326,8 @@ vi.mock('electron', () => ({
   },
   shell: {
     showItemInFolder: (...args: unknown[]) => mockShellShowItemInFolder(...args),
-    openPath: (...args: unknown[]) => mockShellOpenPath(...args)
+    openPath: (...args: unknown[]) => mockShellOpenPath(...args),
+    openExternal: (...args: unknown[]) => mockShellOpenExternal(...args)
   },
   clipboard: {
     writeText: (...args: unknown[]) => mockClipboardWriteText(...args)
@@ -521,6 +523,7 @@ beforeEach(() => {
   mockAssertComputedOutputKeyAbsentOnDisk.mockReset().mockResolvedValue(undefined)
   mockShellShowItemInFolder.mockReset()
   mockShellOpenPath.mockReset()
+  mockShellOpenExternal.mockReset()
   mockClipboardWriteText.mockReset()
   mockFromWebContents.mockReset()
   mockShowMessageBox.mockReset()
@@ -595,6 +598,7 @@ describe('registerIpcHandlers', () => {
     expect(channels).toContain('watcher:stop')
     expect(channels).toContain('watcher:status')
     expect(channels).toContain('shell:open-path')
+    expect(channels).toContain('shell:open-external-url')
     expect(channels).toContain('clipboard:write-text')
     expect(channels).toContain('dialog:confirm')
     expect(channels).toContain('dialog:message')
@@ -671,7 +675,7 @@ describe('registerIpcHandlers', () => {
     expect(channels).toContain('cli:cancel-ingest')
     expect(channels).toContain('activity-log:open-today')
     expect(channels).toContain('activity-log:read')
-    expect(channels).toHaveLength(175)
+    expect(channels).toHaveLength(176)
   })
 })
 
@@ -3511,6 +3515,42 @@ describe('shell:open-path IPC handler', () => {
       })
     )
     expect(mockShellOpenPath).not.toHaveBeenCalled()
+  })
+})
+
+describe('shell:open-external-url IPC handler', () => {
+  function getHandler(channel: string): (...args: unknown[]) => Promise<unknown> {
+    const { wm } = createMockWindowManager()
+    registerIpcHandlers(wm)
+    const call = mockHandle.mock.calls.find((c: unknown[]) => c[0] === channel)
+    if (!call) throw new Error(`No handler for channel: ${channel}`)
+    return call[1] as (...args: unknown[]) => Promise<unknown>
+  }
+
+  const fakeEvent = {}
+
+  it('opens normalized HTTPS URLs in the default browser', async () => {
+    mockShellOpenExternal.mockResolvedValue(undefined)
+    const handler = getHandler('shell:open-external-url')
+
+    await handler(fakeEvent, 'https://github.com/geckse/markdown-vdb')
+
+    expect(mockShellOpenExternal).toHaveBeenCalledWith('https://github.com/geckse/markdown-vdb')
+  })
+
+  it('rejects malformed URLs and non-HTTPS schemes', async () => {
+    const handler = getHandler('shell:open-external-url')
+
+    const malformed = await handler(fakeEvent, 'not a URL')
+    const unsafe = await handler(fakeEvent, 'file:///tmp/example')
+
+    expect(malformed).toEqual(
+      expect.objectContaining({ error: true, message: 'Invalid external URL' })
+    )
+    expect(unsafe).toEqual(
+      expect.objectContaining({ error: true, message: 'External URLs must use HTTPS' })
+    )
+    expect(mockShellOpenExternal).not.toHaveBeenCalled()
   })
 })
 

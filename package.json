@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "productName": "Tesseract",
   "description": "Tesseract - Markdown Editor for mdvdb with superpowers",
-  "author": "geckse",
+  "author": {
+    "name": "Marcel \"geckse\" Claus-Ahrens",
+    "url": "https://industrial-code-and-magic.com"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -196,7 +199,7 @@
       ],
       "category": "Development",
       "icon": "resources/icon.png",
-      "maintainer": "geckse",
+      "maintainer": "Industrial Code & Magic GmbH",
       "executableArgs": [
         "--ozone-platform-hint=auto"
       ],

@@ -284,6 +284,7 @@ const api: MdvdbApi = {
   // Shell operations
   showItemInFolder: (absolutePath) => invoke('shell:show-item-in-folder', absolutePath),
   openPath: (absolutePath) => invoke('shell:open-path', absolutePath),
+  openExternalUrl: (url) => invoke('shell:open-external-url', url),
 
   // Clipboard operations
   writeToClipboard: (text) => invoke('clipboard:write-text', text),

@@ -67,6 +67,15 @@
   import ShardIcon from './ShardIcon.svelte'
   import { compareSemver } from '../lib/cli-features.svelte'
   import {
+    APP_DESCRIPTION,
+    APP_NAME,
+    AUTHOR_NAME,
+    COMPANY_NAME,
+    COMPANY_WEBSITE_URL,
+    MDVDB_REPOSITORY_URL,
+    TESSERACT_REPOSITORY_URL
+  } from '../../shared/app-metadata'
+  import {
     activeShardId,
     buildShardTree,
     shardsByCollection,
@@ -2263,23 +2272,63 @@
           <div class="section">
             <h2 class="section-title">About</h2>
             <p class="section-explainer">{sectionExplainers.about}</p>
-            <div class="field-group">
-              <span class="field-label">App Version</span>
-              <div class="field-value mono">{appVersion || 'Unknown'}</div>
+            <div class="about-intro">
+              <div class="about-mark" aria-hidden="true">T</div>
+              <div>
+                <h3>{APP_NAME}</h3>
+                <p>{APP_DESCRIPTION}</p>
+              </div>
+            </div>
+            <div class="about-versions">
+              <div class="about-version">
+                <span class="field-label">App Version</span>
+                <div class="field-value mono">{appVersion || 'Unknown'}</div>
+              </div>
+              <div class="about-version">
+                <span class="field-label">mdvdb CLI Version</span>
+                <div class="field-value mono">{cliVersion || 'Unknown'}</div>
+              </div>
             </div>
             <div class="field-group">
-              <span class="field-label">CLI Version</span>
-              <div class="field-value mono">{cliVersion || 'Unknown'}</div>
+              <span class="field-label">Source Code</span>
+              <div class="about-links">
+                <button
+                  class="about-link"
+                  onclick={() => window.api.openExternalUrl(TESSERACT_REPOSITORY_URL)}
+                >
+                  <span class="material-symbols-outlined" aria-hidden="true">desktop_windows</span>
+                  <span class="about-link-copy">
+                    <strong>Tesseract</strong>
+                    <span>Desktop app repository</span>
+                  </span>
+                  <span class="material-symbols-outlined about-link-open" aria-hidden="true"
+                    >open_in_new</span
+                  >
+                </button>
+                <button
+                  class="about-link"
+                  onclick={() => window.api.openExternalUrl(MDVDB_REPOSITORY_URL)}
+                >
+                  <span class="material-symbols-outlined" aria-hidden="true">terminal</span>
+                  <span class="about-link-copy">
+                    <strong>mdvdb CLI</strong>
+                    <span>Database engine and CLI repository</span>
+                  </span>
+                  <span class="material-symbols-outlined about-link-open" aria-hidden="true"
+                    >open_in_new</span
+                  >
+                </button>
+              </div>
             </div>
             <div class="field-group">
-              <span class="field-label">Links</span>
-              <button
-                class="link-btn"
-                onclick={() => window.api.openPath('https://github.com/geckse/tesseract-md-app')}
-              >
-                <span class="material-symbols-outlined">open_in_new</span>
-                GitHub Repository
-              </button>
+              <span class="field-label">Created By</span>
+              <div class="about-credit">
+                <strong>{AUTHOR_NAME}</strong>
+                <button onclick={() => window.api.openExternalUrl(COMPANY_WEBSITE_URL)}>
+                  {COMPANY_NAME}
+                  <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
+                </button>
+              </div>
             </div>
             <div class="field-group">
               <span class="field-label">Keyboard Shortcuts</span>
@@ -2724,6 +2773,134 @@
     font-family: var(--font-mono, 'JetBrains Mono', monospace);
   }
 
+  .about-intro {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px;
+    margin-bottom: 16px;
+    background: var(--color-surface, #161617);
+    border: 1px solid var(--color-border, #27272a);
+    border-radius: var(--radius-md, 6px);
+  }
+
+  .about-mark {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    flex: 0 0 auto;
+    border: 1px solid color-mix(in srgb, var(--color-primary, #00e5ff) 45%, transparent);
+    border-radius: var(--radius-md, 6px);
+    color: var(--color-primary, #00e5ff);
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 20px;
+    font-weight: var(--weight-bold, 700);
+  }
+
+  .about-intro h3 {
+    margin: 0 0 3px;
+    font-size: var(--text-base, 14px);
+  }
+
+  .about-intro p {
+    margin: 0;
+    color: var(--color-text-dim, #71717a);
+    font-size: var(--text-sm, 12px);
+    line-height: 1.45;
+  }
+
+  .about-versions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .about-version {
+    padding: 10px 12px;
+    background: var(--color-surface-dark, #0a0a0a);
+    border: 1px solid var(--color-border, #27272a);
+    border-radius: var(--radius-md, 6px);
+  }
+
+  .about-version .field-label {
+    margin-bottom: 4px;
+  }
+
+  .about-links {
+    display: grid;
+    gap: 8px;
+  }
+
+  .about-link {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 12px;
+    background: none;
+    border: 1px solid var(--color-border, #27272a);
+    border-radius: var(--radius-md, 6px);
+    color: var(--color-text, #e4e4e7);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .about-link:hover {
+    background: var(--color-surface, #161617);
+    border-color: color-mix(in srgb, var(--color-primary, #00e5ff) 35%, var(--color-border));
+  }
+
+  .about-link > .material-symbols-outlined:first-child {
+    color: var(--color-primary, #00e5ff);
+    font-size: 18px;
+  }
+
+  .about-link-copy {
+    display: grid;
+    gap: 2px;
+  }
+
+  .about-link-copy strong {
+    font-size: var(--text-sm, 12px);
+  }
+
+  .about-link-copy span {
+    color: var(--color-text-dim, #71717a);
+    font-size: var(--text-xs, 10px);
+  }
+
+  .about-link-open {
+    color: var(--color-text-dim, #71717a);
+    font-size: 16px;
+  }
+
+  .about-credit {
+    display: grid;
+    gap: 5px;
+    font-size: var(--text-sm, 12px);
+  }
+
+  .about-credit button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    justify-self: start;
+    padding: 0;
+    background: none;
+    border: 0;
+    color: var(--color-primary, #00e5ff);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .about-credit .material-symbols-outlined {
+    font-size: 14px;
+  }
+
   .field-row {
     display: flex;
     align-items: center;
@@ -2958,29 +3135,6 @@
     font-size: var(--text-sm, 12px);
     min-width: 40px;
     text-align: center;
-  }
-
-  .link-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 14px;
-    background: none;
-    border: 1px solid var(--color-border, #27272a);
-    border-radius: var(--radius-sm, 2px);
-    color: var(--color-primary, #00e5ff);
-    font-family: inherit;
-    font-size: var(--text-sm, 12px);
-    cursor: pointer;
-    transition: background var(--transition-fast, 150ms ease);
-  }
-
-  .link-btn:hover {
-    background: var(--color-surface, #161617);
-  }
-
-  .link-btn .material-symbols-outlined {
-    font-size: 16px;
   }
 
   .slider-row {

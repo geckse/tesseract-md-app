@@ -16,6 +16,15 @@ describe('release hygiene', () => {
     expect(existsSync(join(appRoot, 'LICENSE'))).toBe(true)
   })
 
+  it('ships complete creator and company metadata', () => {
+    const pkg = JSON.parse(readFileSync(join(appRoot, 'package.json'), 'utf8'))
+    expect(pkg.author).toEqual({
+      name: 'Marcel "geckse" Claus-Ahrens',
+      url: 'https://industrial-code-and-magic.com'
+    })
+    expect(pkg.build.linux.maintainer).toBe('Industrial Code & Magic GmbH')
+  })
+
   it("declares Electron 43's macOS 12 compatibility floor", () => {
     const pkg = JSON.parse(readFileSync(join(appRoot, 'package.json'), 'utf8'))
     expect(pkg.build.mac.minimumSystemVersion).toBe('12.0')

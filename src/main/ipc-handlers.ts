@@ -2851,6 +2851,23 @@ export function registerIpcHandlers(windowManager: WindowManager, ptyManager?: P
     })
   )
 
+  // Open a public HTTPS URL in the default browser. Keep this separate from
+  // shell:open-path, whose collection-boundary checks intentionally reject URLs.
+  ipcMain.handle('shell:open-external-url', (_event, rawUrl: string) =>
+    wrapHandler(async () => {
+      let url: URL
+      try {
+        url = new URL(rawUrl)
+      } catch {
+        throw new Error('Invalid external URL')
+      }
+      if (url.protocol !== 'https:') {
+        throw new Error('External URLs must use HTTPS')
+      }
+      await shell.openExternal(url.toString())
+    })
+  )
+
   // Copy text to clipboard
   ipcMain.handle('clipboard:write-text', (_event, text: string) =>
     wrapHandler(async () => {

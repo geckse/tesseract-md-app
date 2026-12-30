@@ -780,6 +780,7 @@ export interface MdvdbApi {
   // Shell operations
   showItemInFolder(absolutePath: string): Promise<void>
   openPath(absolutePath: string): Promise<void>
+  openExternalUrl(url: string): Promise<void>
 
   // Clipboard operations
   writeToClipboard(text: string): Promise<void>

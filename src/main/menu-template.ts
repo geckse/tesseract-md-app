@@ -19,6 +19,7 @@
 
 import type { MenuItemConstructorOptions } from 'electron'
 import type { MenuState, MenuRecentEntry } from './menu-state'
+import { TESSERACT_ISSUES_URL, TESSERACT_REPOSITORY_URL } from '../shared/app-metadata'
 
 /** Callbacks the template dispatches into (injected for testability). */
 export interface MenuActions {
@@ -39,8 +40,8 @@ export interface MenuActions {
 }
 
 /** External links surfaced in the Help menu. */
-export const DOCS_URL = 'https://github.com/geckse/tesseract-md-app#readme'
-export const ISSUES_URL = 'https://github.com/geckse/tesseract-md-app/issues'
+export const DOCS_URL = `${TESSERACT_REPOSITORY_URL}#readme`
+export const ISSUES_URL = TESSERACT_ISSUES_URL
 
 /** Settings sections offered in the Collection Settings submenu. */
 const COLLECTION_SETTINGS_SECTIONS: { id: string; section: string; label: string }[] = [
