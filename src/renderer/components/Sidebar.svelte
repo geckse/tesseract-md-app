@@ -1163,7 +1163,7 @@
   }
 
   .switcher-trigger:not(.disabled):hover {
-    border-color: rgba(255, 255, 255, 0.15);
+    border-color: var(--color-border-hover, #3f3f46);
   }
 
   .switcher-trigger.open {
@@ -1219,9 +1219,9 @@
     border-radius: 3px;
     background: linear-gradient(
       90deg,
-      rgba(255, 255, 255, 0.04) 25%,
-      rgba(255, 255, 255, 0.08) 50%,
-      rgba(255, 255, 255, 0.04) 75%
+      var(--overlay-hover, rgba(255, 255, 255, 0.04)) 25%,
+      var(--overlay-border, rgba(255, 255, 255, 0.08)) 50%,
+      var(--overlay-hover, rgba(255, 255, 255, 0.04)) 75%
     );
     background-size: 200% 100%;
     animation: skeleton-shimmer 1.5s ease-in-out infinite;
@@ -1239,7 +1239,7 @@
   @media (prefers-reduced-motion: reduce) {
     .switcher-stats-skeleton {
       animation: none;
-      background: rgba(255, 255, 255, 0.06);
+      background: var(--overlay-hover, rgba(255, 255, 255, 0.06));
     }
   }
 

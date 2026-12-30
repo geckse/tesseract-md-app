@@ -225,6 +225,18 @@ describe('TableView', () => {
     }
   })
 
+  it('marks alternate data rows for light-mode scanning contrast', async () => {
+    const tabId = workspace.openTableTab('docs')
+    mockApi.collection.mockResolvedValue(fixture)
+    await tableStore.load(tabId, 'c1', '/root')
+
+    const { container } = render(TableView, { props: { tabId } })
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('.virtual-row .row'))
+
+    expect(rows).toHaveLength(3)
+    expect(rows.map((entry) => entry.classList.contains('alternate'))).toEqual([false, true, false])
+  })
+
   it('navigates rows with ArrowDown and opens the selected doc on Enter', async () => {
     const tabId = workspace.openTableTab('docs')
     mockApi.collection.mockResolvedValue(fixture)

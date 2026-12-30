@@ -462,6 +462,31 @@
     color: var(--color-text, #fafafa);
   }
 
+  :global(html[data-theme='light']) .tree-row.directory {
+    font-weight: var(--weight-medium, 500);
+  }
+
+  :global(html[data-theme='light']) .tree-row:hover,
+  :global(html[data-theme='light']) .tree-row.focused {
+    background: var(--color-surface-elevated, #ffffff);
+  }
+
+  :global(html[data-theme='light']) .tree-row.active,
+  :global(html[data-theme='light']) .tree-row.active.focused {
+    background: color-mix(
+      in srgb,
+      var(--color-primary, #00899a) 12%,
+      var(--color-surface-elevated, #ffffff)
+    );
+    color: var(--color-text, #1f2937);
+    box-shadow: inset 3px 0 var(--color-primary, #00899a);
+  }
+
+  :global(html[data-theme='light']) .tree-row.active .expand-icon,
+  :global(html[data-theme='light']) .tree-row.active .node-icon {
+    color: var(--color-primary, #00899a);
+  }
+
   .expand-icon {
     font-size: 16px;
     width: 16px;

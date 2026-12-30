@@ -24,11 +24,21 @@
     row: CollectionRow
     columns: CollectionColumn[]
     titleWidth: number
+    alternate?: boolean
     selected: boolean
     onselect: () => void
     onopen: () => void
   }
-  let { tabId, row, columns, titleWidth, selected, onselect, onopen }: Props = $props()
+  let {
+    tabId,
+    row,
+    columns,
+    titleWidth,
+    alternate = false,
+    selected,
+    onselect,
+    onopen
+  }: Props = $props()
 
   const CELLS: Record<string, Component<CellProps>> = {
     String: StringCell,
@@ -101,6 +111,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   class="row"
+  class:alternate
   class:selected
   class:deleted={readOnly}
   role="row"
@@ -182,19 +193,30 @@
 
 <style>
   .row {
+    --row-canvas: var(--color-bg);
+    --row-background: var(--row-canvas);
+    --row-hover-background: color-mix(in srgb, var(--color-text) 4%, var(--row-canvas));
     display: flex;
     height: 100%;
     border-bottom: 1px solid var(--color-border);
-    background: var(--color-bg);
+    background: var(--row-background);
     transition: background var(--transition-fast, 150ms ease);
   }
 
+  :global(html[data-theme='light']) .row {
+    --row-canvas: var(--color-canvas);
+  }
+
+  :global(html[data-theme='light']) .row.alternate {
+    --row-background: var(--color-surface);
+  }
+
   .row:hover {
-    background: color-mix(in srgb, #ffffff 4%, var(--color-bg));
+    background: var(--row-hover-background);
   }
 
   .row.selected {
-    background: color-mix(in srgb, var(--color-primary) 8%, var(--color-bg));
+    background: color-mix(in srgb, var(--color-primary) 8%, var(--row-canvas));
   }
 
   .row.deleted .data-cell {
@@ -220,16 +242,16 @@
     position: sticky;
     left: 0;
     z-index: 1;
-    background: var(--color-bg);
+    background: var(--row-background);
     transition: background var(--transition-fast, 150ms ease);
   }
 
   .row:hover .title-cell {
-    background: color-mix(in srgb, #ffffff 4%, var(--color-bg));
+    background: var(--row-hover-background);
   }
 
   .row.selected .title-cell {
-    background: color-mix(in srgb, var(--color-primary) 8%, var(--color-bg));
+    background: color-mix(in srgb, var(--color-primary) 8%, var(--row-canvas));
   }
 
   :global(.table-inner.scrolled-x) .title-cell {
@@ -250,7 +272,7 @@
   }
 
   .data-cell.editing {
-    background: var(--color-bg);
+    background: var(--row-canvas);
     box-shadow: inset 0 0 0 1.5px var(--color-primary);
   }
 

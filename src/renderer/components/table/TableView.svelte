@@ -295,6 +295,7 @@
                     row={item.row}
                     {columns}
                     titleWidth={TITLE_WIDTH}
+                    alternate={index % 2 === 1}
                     selected={index === selectedIndex}
                     onselect={() => (selectedIndex = index)}
                     onopen={() => openRowDoc(item.row)}
@@ -367,6 +368,10 @@
     height: 100%;
     background: var(--color-bg);
     outline: none;
+  }
+
+  :global(html[data-theme='light']) .table-view {
+    background: var(--color-canvas);
   }
 
   /* ── Centered empty / error states ──────────────────────────── */

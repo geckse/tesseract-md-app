@@ -12,7 +12,9 @@ import {
   isContrastAcceptable,
   adjustForContrast,
   suggestAccentForBackground,
+  resolveThemeAwareAccent,
   THEME_BACKGROUNDS,
+  THEME_ACCENT_MIN_CONTRAST,
   derivePrimaryVariants,
   PRESET_COLORS,
   DEFAULT_PRIMARY
@@ -267,7 +269,7 @@ describe('contrastRatio', () => {
 describe('THEME_BACKGROUNDS', () => {
   it('has dark and light backgrounds', () => {
     expect(THEME_BACKGROUNDS.dark).toBe('#0f0f10')
-    expect(THEME_BACKGROUNDS.light).toBe('#e9e9e9')
+    expect(THEME_BACKGROUNDS.light).toBe('#e9eef5')
   })
 })
 
@@ -293,12 +295,31 @@ describe('checkAccentContrast', () => {
     expect(result.darkOk).toBe(false)
   })
 
+  it('uses normal-text contrast for accents on light chrome', () => {
+    const result = checkAccentContrast('#00808f')
+
+    expect(result.lightRatio).toBeLessThan(THEME_ACCENT_MIN_CONTRAST.light)
+    expect(result.lightOk).toBe(false)
+  })
+
   it('returns ratio numbers', () => {
     const result = checkAccentContrast('#00E5FF')
     expect(typeof result.darkRatio).toBe('number')
     expect(typeof result.lightRatio).toBe('number')
     expect(result.darkRatio).toBeGreaterThan(1)
     expect(result.lightRatio).toBeGreaterThan(1)
+  })
+})
+
+describe('resolveThemeAwareAccent', () => {
+  it('preserves the dark accent while making the light variant AA-readable', () => {
+    const accent = resolveThemeAwareAccent(DEFAULT_PRIMARY)
+
+    expect(accent.darkColor).toBe(DEFAULT_PRIMARY)
+    expect(accent.lightAdjusted).toBe(true)
+    expect(contrastRatio(accent.lightColor, THEME_BACKGROUNDS.light)).toBeGreaterThanOrEqual(
+      THEME_ACCENT_MIN_CONTRAST.light
+    )
   })
 })
 

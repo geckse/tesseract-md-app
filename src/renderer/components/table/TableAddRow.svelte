@@ -101,6 +101,7 @@
 
   /* ── End-of-table row variant ───────────────────────────────── */
   .add-row.row {
+    --add-row-background: var(--color-bg);
     display: flex;
     align-items: center;
     width: 100%;
@@ -108,8 +109,12 @@
     padding: 0;
     border: none;
     border-bottom: 1px solid var(--color-border);
-    background: var(--color-bg);
+    background: var(--add-row-background);
     text-align: left;
+  }
+
+  :global(html[data-theme='light']) .add-row.row {
+    --add-row-background: var(--color-canvas);
   }
 
   button.add-row.row {
@@ -120,7 +125,7 @@
   }
 
   button.add-row.row:hover {
-    background: color-mix(in srgb, #ffffff 4%, var(--color-bg));
+    background: color-mix(in srgb, var(--color-text) 4%, var(--add-row-background));
     color: var(--color-primary);
   }
 

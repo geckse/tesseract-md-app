@@ -234,7 +234,7 @@ describe('WindowManager', () => {
     it('paints the light --color-bg for themeMode=light', () => {
       setThemeMode('light')
       wm.createWindow()
-      expect(lastBrowserWindowOptions().backgroundColor).toBe('#e9e9e9')
+      expect(lastBrowserWindowOptions().backgroundColor).toBe('#ffffff')
     })
 
     it('follows the OS for themeMode=auto (dark OS)', () => {
@@ -248,13 +248,13 @@ describe('WindowManager', () => {
       setThemeMode('auto')
       mockNativeTheme.shouldUseDarkColors = false
       wm.createWindow()
-      expect(lastBrowserWindowOptions().backgroundColor).toBe('#e9e9e9')
+      expect(lastBrowserWindowOptions().backgroundColor).toBe('#ffffff')
     })
 
     it('popup windows use the same theme-aware background', () => {
       setThemeMode('light')
       wm.createPopupWindow({ kind: 'document' })
-      expect(lastBrowserWindowOptions().backgroundColor).toBe('#e9e9e9')
+      expect(lastBrowserWindowOptions().backgroundColor).toBe('#ffffff')
     })
 
     it('passes graph Shard and descendant path context to popup renderers', () => {
@@ -353,7 +353,7 @@ describe('WindowManager', () => {
       withPlatform('win32', () => {
         wm.createWindow()
         expect(lastBrowserWindowOptions().titleBarOverlay).toEqual({
-          color: '#e9e9e9',
+          color: '#ffffff',
           symbolColor: '#1a1a1a',
           height: 35
         })

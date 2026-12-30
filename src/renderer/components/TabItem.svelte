@@ -221,6 +221,24 @@
     border-bottom-color: var(--color-primary-glow, rgba(0, 229, 255, 0.3));
   }
 
+  :global(html[data-theme='light']) .tab-item-shell {
+    box-shadow: inset -1px 0 var(--color-border, #cbd5e1);
+  }
+
+  :global(html[data-theme='light']) .tab-item-shell.active {
+    background: var(--color-surface-elevated, #ffffff);
+    color: var(--color-text-white, #0f172a);
+    box-shadow:
+      inset 0 1px var(--color-border, #cbd5e1),
+      inset 1px 0 var(--color-border, #cbd5e1),
+      inset -1px 0 var(--color-border, #cbd5e1);
+  }
+
+  :global(html[data-theme='light']) .tab-item-shell.active-dimmed {
+    background: var(--color-surface, #f8fafc);
+    color: var(--color-text, #1f2937);
+  }
+
   .tab-item-shell.graph {
     cursor: pointer;
   }

@@ -22,7 +22,7 @@ import type { ImageEditDraft } from '../shared/image-edit'
 function windowBackgroundColor(store: ReturnType<typeof initStore>): string {
   const mode = store.get('themeMode', 'dark')
   const dark = mode === 'dark' || (mode === 'auto' && nativeTheme.shouldUseDarkColors)
-  return dark ? '#0f0f10' : '#e9e9e9'
+  return dark ? '#0f0f10' : '#ffffff'
 }
 
 /** Keep renderer/preload capabilities on the trusted application document. */

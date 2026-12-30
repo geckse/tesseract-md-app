@@ -29,6 +29,12 @@ export interface ThemeAwareAccent {
   lightAdjusted: boolean // true if light mode needed adjustment
 }
 
+/** Accent contrast targets reflect how the accent is actually used in each theme. */
+export const THEME_ACCENT_MIN_CONTRAST = {
+  dark: 3.0,
+  light: 4.5
+} as const
+
 /** Parse a hex color string to RGB components (0-255) */
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const clean = hex.replace('#', '')
@@ -151,10 +157,14 @@ export function contrastRatio(hex1: string, hex2: string): number {
   return (lighter + 0.05) / (darker + 0.05)
 }
 
-/** Background colors for each theme mode */
+/**
+ * Contrast-reference backgrounds for each theme mode.
+ * Light accents are checked against the darkest shared light chrome so they
+ * remain readable everywhere else, including compact labels and links.
+ */
 export const THEME_BACKGROUNDS = {
   dark: '#0f0f10',
-  light: '#e9e9e9'
+  light: '#e9eef5'
 } as const
 
 /** Check if a color has sufficient luminance for visibility on dark backgrounds */
@@ -188,8 +198,8 @@ export function checkAccentContrast(hex: string): {
   const darkRatio = contrastRatio(hex, THEME_BACKGROUNDS.dark)
   const lightRatio = contrastRatio(hex, THEME_BACKGROUNDS.light)
   return {
-    darkOk: darkRatio >= 3.0,
-    lightOk: lightRatio >= 3.0,
+    darkOk: darkRatio >= THEME_ACCENT_MIN_CONTRAST.dark,
+    lightOk: lightRatio >= THEME_ACCENT_MIN_CONTRAST.light,
     darkRatio: Math.round(darkRatio * 10) / 10,
     lightRatio: Math.round(lightRatio * 10) / 10
   }
@@ -251,15 +261,19 @@ export function suggestAccentForBackground(
  * Keeps the user's exact color for any mode where it already has sufficient contrast,
  * and only adjusts independently for the mode where it doesn't.
  */
-export function resolveThemeAwareAccent(hex: string, minRatio = 3.0): ThemeAwareAccent {
+export function resolveThemeAwareAccent(
+  hex: string,
+  darkMinRatio = THEME_ACCENT_MIN_CONTRAST.dark,
+  lightMinRatio = THEME_ACCENT_MIN_CONTRAST.light
+): ThemeAwareAccent {
   const darkBg = THEME_BACKGROUNDS.dark
   const lightBg = THEME_BACKGROUNDS.light
-  const darkOk = isContrastAcceptable(hex, darkBg, minRatio)
-  const lightOk = isContrastAcceptable(hex, lightBg, minRatio)
+  const darkOk = isContrastAcceptable(hex, darkBg, darkMinRatio)
+  const lightOk = isContrastAcceptable(hex, lightBg, lightMinRatio)
   return {
     userColor: hex,
-    darkColor: darkOk ? hex : adjustForContrast(hex, darkBg, minRatio),
-    lightColor: lightOk ? hex : adjustForContrast(hex, lightBg, minRatio),
+    darkColor: darkOk ? hex : adjustForContrast(hex, darkBg, darkMinRatio),
+    lightColor: lightOk ? hex : adjustForContrast(hex, lightBg, lightMinRatio),
     darkAdjusted: !darkOk,
     lightAdjusted: !lightOk
   }
