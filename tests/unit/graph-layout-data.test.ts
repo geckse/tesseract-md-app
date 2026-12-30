@@ -119,7 +119,8 @@ describe('graph layout data bridge', () => {
       alphaMin: 0.001,
       alphaDecay: 0.02,
       chargeTheta: 0.9,
-      collisionStrength: 0,
+      collisionStrength: 0.7,
+      clusterSpacing: 55,
       centerStrength: 0
     })
   })
@@ -140,12 +141,12 @@ describe('graph layout data bridge', () => {
     data.nodes[1].custom_cluster_id = 8
     const splitTopics = buildGraphLayoutInputs(data, new Map(), 'document', 'custom-cluster')
     expect(splitTopics.nodes.map((node) => node.clusterId)).toEqual(['topic:7', 'topic:8'])
-    expect(splitTopics.links[0]).toMatchObject({ distance: 180, strength: 0.06 })
+    expect(splitTopics.links[0]).toMatchObject({ distance: 180, strength: 0 })
 
     data.nodes[1].cluster_id = 2
     const splitClusters = buildGraphLayoutInputs(data, new Map(), 'chunk', 'cluster')
     expect(splitClusters.nodes.map((node) => node.clusterId)).toEqual(['cluster:1', 'cluster:2'])
-    expect(splitClusters.links[0]).toMatchObject({ distance: 220, strength: 0.04 })
+    expect(splitClusters.links[0]).toMatchObject({ distance: 220, strength: 0 })
 
     const folders = buildGraphLayoutInputs(data, new Map(), 'chunk', 'folder')
     expect(folders.nodes.map((node) => node.clusterId)).toEqual(['folder:docs', 'folder:docs'])

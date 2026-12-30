@@ -4,7 +4,8 @@ import type {
   GraphLayoutInitializeCommand,
   GraphLayoutLinkInput,
   GraphLayoutNodeInput,
-  GraphLayoutSettings
+  GraphLayoutSettings,
+  GraphLayoutGroupAnchor
 } from './graph-layout-protocol'
 
 export interface GraphLayoutClientInitializeOptions {
@@ -13,6 +14,7 @@ export interface GraphLayoutClientInitializeOptions {
   links: GraphLayoutLinkInput[]
   settings?: Partial<GraphLayoutSettings>
   initialPositions?: Float32Array
+  groupAnchors?: GraphLayoutGroupAnchor[]
   autoStart?: boolean
 }
 
@@ -93,6 +95,12 @@ export class GraphLayoutWorkerClient {
       nodeId,
       resume
     })
+  }
+
+  arrangeGroups(anchors: GraphLayoutGroupAnchor[], positions: Float32Array): number {
+    const requestId = this.requestId()
+    this.post({ type: 'arrange-groups', requestId, anchors, positions }, [positions.buffer])
+    return requestId
   }
 
   dispose(): void {

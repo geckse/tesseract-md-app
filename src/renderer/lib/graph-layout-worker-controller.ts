@@ -102,6 +102,15 @@ export class GraphLayoutWorkerController {
         case 'snapshot-ack':
           this.acknowledgeSnapshot(command.revision, command.sequence)
           break
+        case 'arrange-groups': {
+          const engine = this.requireEngine()
+          engine.setGroupAnchors(command.anchors)
+          this.reset(command.requestId, command.positions, false)
+          engine.reheat(0.15)
+          this.framePacedCooling = true
+          this.start(command.requestId, true)
+          break
+        }
         case 'dispose':
           this.dispose()
           this.emitState(command.requestId)
@@ -134,7 +143,8 @@ export class GraphLayoutWorkerController {
       nodes: command.nodes,
       links: command.links,
       settings: command.settings,
-      initialPositions: command.initialPositions
+      initialPositions: command.initialPositions,
+      groupAnchors: command.groupAnchors
     })
     this.revision = command.revision
     this.sequence = 0

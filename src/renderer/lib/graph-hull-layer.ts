@@ -9,6 +9,7 @@ export interface GraphHullDefinition {
   id: GraphHullId
   label: string
   color: string
+  simple?: boolean
   points: Array<GraphEnclosurePoint & { nodeId: string }>
 }
 
@@ -32,6 +33,7 @@ interface HullEntry {
   color: string
   positions: Map<string, GraphEnclosurePoint>
   centroid: GraphHullCentroid
+  simple: boolean
 }
 
 const HULL_SHELL_OPACITIES = [0.07, 0.045, 0.025] as const
@@ -69,7 +71,7 @@ function enclosureGeometry(
 
 function disposeObject(object: THREE.Object3D): void {
   object.traverse((child) => {
-    if (!(child instanceof THREE.Mesh)) return
+    if (!(child instanceof THREE.Mesh) && !(child instanceof THREE.LineSegments)) return
     child.geometry.dispose()
     const material = child.material
     if (Array.isArray(material)) material.forEach((item) => item.dispose())
@@ -112,6 +114,21 @@ export class GraphHullLayer {
     return [...this.entries.values()].map((entry) => entry.centroid)
   }
 
+  /** Move a cached enclosure during a rigid cluster drag without rebuilding QuickHull. */
+  translate(id: GraphHullId, x: number, y: number, z: number): void {
+    const entry = this.entries.get(id)
+    if (!entry) return
+    entry.group.position.add(new THREE.Vector3(x, y, z))
+    entry.centroid.x += x
+    entry.centroid.y += y
+    entry.centroid.z += z
+    for (const point of entry.positions.values()) {
+      point.x += x
+      point.y += y
+      point.z += z
+    }
+  }
+
   update(definitions: GraphHullDefinition[], options: GraphHullUpdateOptions = {}): number {
     if (!options.partial) {
       const desiredIds = new Set(definitions.map((definition) => definition.id))
@@ -129,7 +146,11 @@ export class GraphHullLayer {
       if (definition.points.length === 0) continue
       const existing = this.entries.get(definition.id)
       const nextCentroid = centroidOf(definition)
-      let dirty = options.force || !existing || existing.positions.size !== definition.points.length
+      let dirty =
+        options.force ||
+        !existing ||
+        existing.positions.size !== definition.points.length ||
+        existing.simple !== (definition.simple ?? false)
 
       if (existing) {
         // Labels follow sub-threshold movement without forcing new geometry.
@@ -142,6 +163,11 @@ export class GraphHullLayer {
             if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
               child.material.color.copy(color)
             }
+            if (
+              child instanceof THREE.LineSegments &&
+              child.material instanceof THREE.LineBasicMaterial
+            )
+              child.material.color.copy(color)
           })
           existing.color = definition.color
         }
@@ -191,6 +217,43 @@ export class GraphHullLayer {
     definition: GraphHullDefinition,
     centroid = centroidOf(definition)
   ): HullEntry {
+    if (definition.simple) {
+      const geometry = enclosureGeometry(definition, 1, 12)
+      const group = new THREE.Group()
+      group.name = `clusterEnclosure:${definition.id}`
+      group.add(
+        new THREE.Mesh(
+          geometry,
+          new THREE.MeshBasicMaterial({
+            color: definition.color,
+            transparent: true,
+            opacity: 0.035,
+            side: THREE.BackSide,
+            depthWrite: false
+          })
+        )
+      )
+      group.add(
+        new THREE.LineSegments(
+          new THREE.EdgesGeometry(geometry, 30),
+          new THREE.LineBasicMaterial({
+            color: definition.color,
+            transparent: true,
+            opacity: 0.1,
+            depthWrite: false
+          })
+        )
+      )
+      return {
+        group,
+        color: definition.color,
+        simple: true,
+        centroid,
+        positions: new Map(
+          definition.points.map((point) => [point.nodeId, { x: point.x, y: point.y, z: point.z }])
+        )
+      }
+    }
     // Preserve the original renderer's exact silhouette for every shell.
     // Additive padding can change the convex topology (especially for sparse,
     // coplanar, or uneven clusters), so cloning the outer hull and scaling it
@@ -222,6 +285,7 @@ export class GraphHullLayer {
     return {
       group,
       color: definition.color,
+      simple: false,
       positions: new Map(
         definition.points.map((point) => [point.nodeId, { x: point.x, y: point.y, z: point.z }])
       ),
@@ -235,6 +299,17 @@ export class GraphHullLayer {
         ? 1
         : MUTED_HULL_OPACITY_FACTOR
     entry.group.children.forEach((child, index) => {
+      if (entry.simple) {
+        const emphasized = this.highlightedGroupId === id
+        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial)
+          child.material.opacity = (emphasized ? 0.09 : 0.035) * factor
+        if (
+          child instanceof THREE.LineSegments &&
+          child.material instanceof THREE.LineBasicMaterial
+        )
+          child.material.opacity = (emphasized ? 0.45 : 0.1) * factor
+        return
+      }
       if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
         child.material.opacity = (HULL_SHELL_OPACITIES[index] ?? 0) * factor
       }

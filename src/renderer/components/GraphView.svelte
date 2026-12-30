@@ -28,7 +28,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount, onDestroy, tick } from 'svelte'
+  import { onMount, onDestroy, tick, untrack } from 'svelte'
   import type { ForceGraph3DInstance } from '3d-force-graph'
   import type { NodeObject, LinkObject } from 'three-forcegraph'
   import * as THREE from 'three'
@@ -81,6 +81,22 @@
   import GraphPerformanceWarning from './GraphPerformanceWarning.svelte'
   import GraphUnconnectedFilter from './GraphUnconnectedFilter.svelte'
   import GraphDisplayControls from './GraphDisplayControls.svelte'
+  import GraphClusterLabel from './GraphClusterLabel.svelte'
+  import GraphClusterControls from './GraphClusterControls.svelte'
+  import GraphTopicTree from './GraphTopicTree.svelte'
+  import {
+    clusterArrangementKey,
+    readClusterArrangement,
+    saveClusterArrangement,
+    placeClusterLabels,
+    type ClusterArrangement
+  } from '../lib/graph-cluster-arrangement'
+  import {
+    GraphClusterOverviewLayer,
+    measureGraphClusters,
+    aggregateClusterConnections,
+    type ClusterGeometry
+  } from '../lib/graph-cluster-overview'
   import GraphPresentationControl from './GraphPresentationControl.svelte'
   import GraphBackgroundContextMenu from './GraphBackgroundContextMenu.svelte'
   import PopoverMenu, { type PopoverMenuItem } from './ui/PopoverMenu.svelte'
@@ -386,10 +402,12 @@
 
   function needsContinuousGraphAnimation(): boolean {
     return (
+      !topicTreeActive &&
       !document.hidden &&
       (layoutWorkerState === 'running' ||
         (presentationActive && !presentationPaused) ||
         draggingNode !== null ||
+        clusterDrag !== null ||
         layoutModeTransition !== null ||
         graphSearchRevealFrameId !== null ||
         cameraLoopFrameId !== null ||
@@ -399,6 +417,7 @@
   }
 
   function requestGraphRender(): void {
+    if (topicTreeActive) return
     if (!graph || document.hidden || graphHostAnimating || graphManualRenderFrameId !== null) return
     graphManualRenderFrameId = requestAnimationFrame(() => {
       graphManualRenderFrameId = null
@@ -407,6 +426,7 @@
   }
 
   function wakeGraphAnimation(durationMs = 0): void {
+    if (topicTreeActive) return
     if (!graph || document.hidden) return
     if (durationMs > 0) {
       graphCameraAnimationUntil = Math.max(
@@ -452,7 +472,7 @@
       graphManualRenderFrameId = null
       stopGraphPerformanceSampling()
     } else {
-      if (resumeLayoutAfterVisibility) layoutClient?.start()
+      if (resumeLayoutAfterVisibility && !topicTreeActive) layoutClient?.start()
       resumeLayoutAfterVisibility = false
       if (needsContinuousGraphAnimation()) wakeGraphAnimation()
       else {
@@ -484,6 +504,7 @@
   let layoutRevision = ''
   let layoutCacheKey: string | null = null
   let layoutWorkerState: GraphLayoutWorkerState = 'uninitialized'
+  let layoutInitializeRequestId: number | null = null
   let resumeLayoutAfterVisibility = false
   const persistentPositionCache = createBrowserGraphPositionCache()
   let liveNodesById = new Map<string, ForceNode>()
@@ -572,6 +593,53 @@
   let legendVisible = $state(true)
 
   // ─── View Mode Dropdown ─────────────────────────────────────────────
+
+  let topicLayout = $state<'groups' | 'tree'>(readTopicLayout())
+  const topicTreeActive = $derived(
+    currentColoringMode === 'custom-cluster' && topicLayout === 'tree'
+  )
+  let resumeLayoutAfterTopicTree = false
+
+  function readTopicLayout(): 'groups' | 'tree' {
+    try {
+      return localStorage.getItem('graphTopicLayoutDefault') === 'tree' ? 'tree' : 'groups'
+    } catch {
+      return 'groups'
+    }
+  }
+
+  function setTopicLayout(value: string): void {
+    if (value !== 'groups' && value !== 'tree') return
+    if (clusterDrag) endClusterDrag(true)
+    if (presentationActive) endGraphPresentation()
+    cancelPendingAutoFit()
+    cancelLayoutModeTransition(true)
+    topicLayout = value
+    try {
+      localStorage.setItem('graphTopicLayoutDefault', value)
+    } catch {
+      /* In-memory choice still works. */
+    }
+  }
+
+  $effect(() => {
+    const active = topicTreeActive
+    void graph
+    untrack(() => {
+      if (active) {
+        resumeLayoutAfterTopicTree ||= layoutWorkerState === 'running'
+        layoutClient?.pause()
+        graph?.pauseAnimation()
+        graphHostAnimating = false
+        stopCameraLoop()
+        stopGraphPerformanceSampling()
+      } else {
+        if (resumeLayoutAfterTopicTree) layoutClient?.start()
+        resumeLayoutAfterTopicTree = false
+        requestGraphRender()
+      }
+    })
+  })
 
   /** Available graph view modes shown in the top-left dropdown. */
   const VIEW_MODES: { id: GraphColoringMode; label: string; icon: string }[] = [
@@ -1249,7 +1317,349 @@
     screenX: number
     screenY: number
     visible: boolean
+    anchorX: number
+    anchorY: number
+    width: number
+    count: number
+    moveCount: number
+    pinned: boolean
   }[] = $state([])
+
+  let clusterGeometry = new Map<GraphHullId, ClusterGeometry>()
+  let topicLabelCounts = new Map<number, number>()
+  let clusterArrangement: ClusterArrangement = $state({ anchors: [], spacing: 55 })
+  let arrangementStorageKey = ''
+  let arrangementStatus = $state('')
+  type ArrangementHistory = { arrangement: ClusterArrangement; positions: Float32Array }
+  let arrangementHistory: ArrangementHistory[] = $state([])
+  let pendingClusterArrangement: number | null = $state(null)
+  let hoveredClusterLabelId: GraphHullId | null = null
+  let clusterDrag: {
+    id: GraphHullId
+    before: ArrangementHistory
+    members: ForceNode[]
+    positions: Float32Array
+    center: THREE.Vector3
+    start: THREE.Vector3
+    delta: THREE.Vector3
+    labelOffset: { x: number; y: number }
+    wasRunning: boolean
+  } | null = $state.raw(null)
+  const clusterDragPlane = new THREE.Plane()
+  const clusterDragPoint = new THREE.Vector3()
+  let clusterOverviewLayer: GraphClusterOverviewLayer | null = null
+  let clusterOverviewActive = false
+  let clusterOverviewLinks = new Set<Graph3DLink>()
+  let clusterConnectionLabels: { x: number; y: number; count: number; title: string }[] = $state([])
+
+  function semanticClusterMode(): boolean {
+    return currentColoringMode === 'cluster' || currentColoringMode === 'custom-cluster'
+  }
+
+  function arrangementGroupKind(): 'topic' | 'cluster' {
+    return currentColoringMode === 'custom-cluster' ? 'topic' : 'cluster'
+  }
+
+  function clusterAnchorId(id: GraphHullId): string {
+    return `${currentColoringMode === 'custom-cluster' ? 'topic' : 'cluster'}:${id}`
+  }
+
+  function arrangementStorage(): Storage | null {
+    try {
+      return window.localStorage
+    } catch {
+      return null
+    }
+  }
+
+  function ensureClusterArrangement(): void {
+    const key = clusterArrangementKey(
+      get(activeCollectionId) ?? get(activeCollection)?.path ?? 'unknown',
+      get(activeShardId),
+      effectiveFolderScopePath(),
+      currentLevel,
+      currentColoringMode
+    )
+    if (key === arrangementStorageKey) return
+    arrangementStorageKey = key
+    clusterArrangement = readClusterArrangement(arrangementStorage(), key)
+    arrangementHistory = []
+    arrangementStatus = ''
+  }
+
+  function captureArrangement(): ArrangementHistory {
+    return {
+      arrangement: {
+        spacing: clusterArrangement.spacing,
+        anchors: clusterArrangement.anchors.map((anchor) => ({ ...anchor }))
+      },
+      positions: packGraphNodePositions(getLiveGraphData().nodes)
+    }
+  }
+
+  function rememberArrangement(before = captureArrangement()): void {
+    arrangementHistory = [...arrangementHistory.slice(-19), before]
+  }
+
+  function saveArrangement(message: string): void {
+    arrangementStatus = saveClusterArrangement(
+      arrangementStorage(),
+      arrangementStorageKey,
+      clusterArrangement
+    )
+      ? message
+      : `${message} This arrangement could not be saved for reopening.`
+  }
+
+  function commitArrangement(message: string): void {
+    if (!layoutClient || !currentGraph3DData) return
+    pendingClusterArrangement = layoutClient.arrangeGroups(
+      clusterArrangement.anchors.map((anchor) => ({ ...anchor })),
+      packGraphNodePositions(currentGraph3DData.nodes)
+    )
+    if (layoutCacheKey) persistentPositionCache?.delete(layoutCacheKey)
+    layoutCacheKey = null
+    saveArrangement(message)
+    refreshClusterGeometry()
+    updateClusterSpheres(true)
+    updateClusterLabelPositions()
+  }
+
+  function refreshClusterGeometry(): void {
+    const nodes = visiblePresentationNodes(getLiveGraphData().nodes)
+    clusterGeometry = semanticClusterMode() ? measureGraphClusters(nodes, hullGroupId) : new Map()
+    // The spatial group follows the strongest topic; its label counts every
+    // membership, just like the legend and click-to-highlight behavior.
+    topicLabelCounts =
+      currentColoringMode === 'custom-cluster'
+        ? new Map(
+            localGraphClusters({ nodes }, currentLocalTopics, 'topic').map((topic) => [
+              topic.id,
+              topic.member_count
+            ])
+          )
+        : new Map()
+    clusterOverviewLayer?.syncPositions(clusterGeometry)
+  }
+
+  function beginClusterDrag(id: GraphHullId, x: number, y: number): void {
+    if (!graph || !layoutClient || pendingClusterArrangement !== null) return
+    if (presentationActive) endGraphPresentation()
+    cancelPendingAutoFit()
+    cancelLayoutModeTransition(true)
+    refreshClusterGeometry()
+    const group = clusterGeometry.get(id)
+    if (!group) return
+    const center = new THREE.Vector3(group.x, group.y, group.z)
+    graph.camera().getWorldDirection(graphDragPlaneNormal)
+    clusterDragPlane.setFromNormalAndCoplanarPoint(graphDragPlaneNormal, center)
+    setGraphRay(x, y)
+    if (!graphRaycaster.ray.intersectPlane(clusterDragPlane, clusterDragPoint)) return
+    const label = clusterLabels.find((label) => label.id === id)
+    clusterDrag = {
+      id,
+      before: captureArrangement(),
+      members: group.nodes,
+      positions: packGraphNodePositions(group.nodes),
+      center,
+      start: clusterDragPoint.clone(),
+      delta: new THREE.Vector3(),
+      labelOffset: {
+        x: (label?.screenX ?? 0) - (label?.anchorX ?? 0),
+        y: (label?.screenY ?? 0) - (label?.anchorY ?? 0)
+      },
+      wasRunning: layoutWorkerState === 'running'
+    }
+    layoutClient.pause()
+    if (graphControls) graphControls.enabled = false
+    hoveredNode = null
+    hoveredEdge = null
+    setGraphInteractiveQuality(true)
+    wakeGraphAnimation()
+  }
+
+  function moveClusterDrag(x: number, y: number): void {
+    const drag = clusterDrag
+    if (!drag) return
+    setGraphRay(x, y)
+    if (!graphRaycaster.ray.intersectPlane(clusterDragPlane, clusterDragPoint)) return
+    const delta = clusterDragPoint.clone().sub(drag.start)
+    drag.members.forEach((node, index) => {
+      node.x = drag.positions[index * 3] + delta.x
+      node.y = drag.positions[index * 3 + 1] + delta.y
+      node.z = drag.positions[index * 3 + 2] + delta.z
+    })
+    const change = delta.clone().sub(drag.delta)
+    clusterHullLayer?.translate(drag.id, change.x, change.y, change.z)
+    const group = clusterGeometry.get(drag.id)
+    if (group) {
+      group.x = drag.center.x + delta.x
+      group.y = drag.center.y + delta.y
+      group.z = drag.center.z + delta.z
+    }
+    drag.delta.copy(delta)
+    batchedLayer?.syncNodePositionsById(drag.members.map((node) => node.id))
+    clusterOverviewLayer?.syncPositions(clusterGeometry)
+    updateClusterLabelPositions()
+    requestGraphRender()
+  }
+
+  function endClusterDrag(cancelled: boolean): void {
+    const drag = clusterDrag
+    if (!drag) return
+    clusterDrag = null
+    if (graphControls) graphControls.enabled = true
+    if (cancelled) {
+      applyGraphLayoutPositionsInOrder(getLiveGraphData().nodes, drag.before.positions)
+      pendingClusterArrangement =
+        layoutClient?.reset(drag.before.positions.slice(), drag.wasRunning) ?? null
+      arrangementStatus = `${arrangementGroupKind() === 'topic' ? 'Topic' : 'Cluster'} move cancelled.`
+      refreshClusterGeometry()
+      updateClusterSpheres(true)
+    } else {
+      rememberArrangement(drag.before)
+      const center = drag.center.clone().add(drag.delta)
+      const id = clusterAnchorId(drag.id)
+      clusterArrangement.anchors = [
+        ...clusterArrangement.anchors.filter((anchor) => anchor.id !== id),
+        { id, x: center.x, y: center.y, z: center.z }
+      ]
+    }
+    batchedLayer?.syncPositions()
+    if (!cancelled) commitArrangement(`${hullLabel(drag.id)} position pinned.`)
+    scheduleLabelUpdate()
+    requestGraphRender()
+  }
+
+  function nudgeCluster(id: GraphHullId, dx: number, dy: number): void {
+    const group = clusterGeometry.get(id)
+    if (!group || !graph) return
+    const pos = projectToScreen(group.x, group.y, group.z)
+    const rect = graph.renderer().domElement.getBoundingClientRect()
+    beginClusterDrag(id, rect.left + pos.x, rect.top + pos.y)
+    moveClusterDrag(rect.left + pos.x + dx, rect.top + pos.y + dy)
+    endClusterDrag(false)
+  }
+
+  function releaseCluster(id: GraphHullId): void {
+    if (pendingClusterArrangement !== null) return
+    rememberArrangement()
+    clusterArrangement.anchors = clusterArrangement.anchors.filter(
+      (anchor) => anchor.id !== clusterAnchorId(id)
+    )
+    commitArrangement(`${hullLabel(id)} position released.`)
+  }
+
+  function undoClusterArrangement(): void {
+    if (!currentData || !currentGraph3DData || !arrangementHistory.length) return
+    const previous = arrangementHistory.at(-1)!
+    arrangementHistory = arrangementHistory.slice(0, -1)
+    clusterArrangement = previous.arrangement
+    applyGraphLayoutPositionsInOrder(currentGraph3DData.nodes, previous.positions)
+    batchedLayer?.syncPositions()
+    saveArrangement('Arrangement undone.')
+    startWorkerLayout(currentData, currentGraph3DData, 0.15, false, true)
+  }
+
+  function changeClusterSpacing(spacing: number): void {
+    if (!currentData || !currentGraph3DData || clusterArrangement.spacing === spacing) return
+    rememberArrangement()
+    clusterArrangement.spacing = spacing
+    cancelPendingAutoFit()
+    saveArrangement(
+      `${arrangementGroupKind() === 'topic' ? 'Topic' : 'Cluster'} spacing updated. Pinned positions stay in place.`
+    )
+    startWorkerLayout(currentData, currentGraph3DData, 0.35, false, true)
+  }
+
+  function resetClusterArrangement(): void {
+    if (!currentData || !currentGraph3DData) return
+    rememberArrangement()
+    clusterArrangement = { anchors: [], spacing: 55 }
+    seedGroupedPositions(
+      currentGraph3DData.nodes,
+      currentColoringMode,
+      graphLayoutSeedRadius(currentLevel, currentColoringMode)
+    )
+    saveArrangement(`Automatic ${arrangementGroupKind()} arrangement restored.`)
+    startWorkerLayout(currentData, currentGraph3DData, 1, false, true)
+    pendingAutoFitRevision = layoutRevision
+  }
+
+  function hoverClusterLabel(id: GraphHullId, active: boolean): void {
+    hoveredClusterLabelId = active
+      ? id
+      : hoveredClusterLabelId === id
+        ? null
+        : hoveredClusterLabelId
+    clusterHullLayer?.setHighlightedGroup(activeHullHighlightId() ?? hoveredClusterLabelId)
+    requestGraphRender()
+  }
+
+  function abortClusterDragForDataChange(): void {
+    if (!clusterDrag) return
+    applyGraphLayoutPositionsInOrder(getLiveGraphData().nodes, clusterDrag.before.positions)
+    clusterDrag = null
+    if (graphControls) graphControls.enabled = true
+  }
+
+  function shouldShowClusterOverview(): boolean {
+    if (
+      !graph ||
+      !semanticClusterMode() ||
+      clusterGeometry.size < 2 ||
+      !graphLinesVisible ||
+      currentSelected ||
+      activeLegendHighlight() ||
+      presentationActive ||
+      currentUnconnectedHighlight ||
+      graphSearchScores.size ||
+      graphSearchContextScores.size
+    )
+      return false
+    const camera = graph.camera()
+    const height = graph.renderer().domElement.clientHeight
+    const diameters: number[] = []
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)
+    for (const group of clusterGeometry.values()) {
+      const center = projectToScreen(group.x, group.y, group.z)
+      if (!center.visible || center.y < 0 || center.y > height) continue
+      const edge = projectToScreen(
+        group.x + up.x * group.radius,
+        group.y + up.y * group.radius,
+        group.z + up.z * group.radius
+      )
+      diameters.push((Math.hypot(edge.x - center.x, edge.y - center.y) * 2) / Math.max(height, 1))
+    }
+    if (!diameters.length) return false
+    diameters.sort((a, b) => a - b)
+    // Hysteresis prevents flicker near the overview/detail zoom boundary.
+    return diameters[Math.floor(diameters.length / 2)] < (clusterOverviewActive ? 0.4 : 0.3)
+  }
+
+  function syncClusterOverview(): void {
+    clusterOverviewActive = shouldShowClusterOverview()
+    if (!clusterOverviewActive || !graph || !currentGraph3DData) {
+      if (clusterOverviewLayer) clusterOverviewLayer.object.visible = false
+      clusterOverviewLinks.clear()
+      clusterConnectionLabels = []
+      return
+    }
+    const memberships = new Map<string, GraphHullId>()
+    for (const group of clusterGeometry.values())
+      for (const node of group.nodes) memberships.set(node.id, group.id)
+    const aggregated = aggregateClusterConnections(currentGraph3DData.links, memberships, (link) =>
+      isEdgeVisible(link, currentEdgeFilter)
+    )
+    clusterOverviewLinks = aggregated.combined
+    if (!clusterOverviewLayer) {
+      clusterOverviewLayer = new GraphClusterOverviewLayer()
+      graph.scene().add(clusterOverviewLayer.object)
+    }
+    clusterOverviewLayer.object.visible = true
+    clusterOverviewLayer.setConnections(aggregated.connections, hullColor)
+    clusterOverviewLayer.syncPositions(clusterGeometry)
+  }
 
   // ─── Helper Functions ───────────────────────────────────────────────
 
@@ -1424,6 +1834,9 @@
 
   /** Clear component-local interactions when graph ids acquire a new scope meaning. */
   function resetGraphViewContextInteractions(): void {
+    abortClusterDragForDataChange()
+    arrangementHistory = []
+    hoveredClusterLabelId = null
     highlightedClusterId = null
     highlightedTopicId = null
     hoveredNode = null
@@ -1718,6 +2131,7 @@
       ) {
         return Math.max(0.72, idle)
       }
+      if (clusterOverviewActive) return idle * 0.2
       return currentColoringMode === 'folder' ? idle * 0.42 : idle
     }
     const normalLinkWidth = (link: Graph3DLink): number => {
@@ -1809,6 +2223,7 @@
       },
       linkVisible: (link) => {
         if (!graphLinesVisible) return false
+        if (clusterOverviewActive && clusterOverviewLinks.has(link)) return false
         if (!isFolderHierarchyLink(link) && !isEdgeVisible(link, currentEdgeFilter)) return false
         if (!presentationActive) return true
         return (
@@ -1821,6 +2236,7 @@
       // thousands of cones from washing the graph toward one palette hue.
       arrowOpacity: (link) => edgeArrowOpacity(normalLinkOpacity(link), currentSelected != null),
       arrowVisible: (link) => {
+        if (clusterOverviewActive) return false
         const searchHasFinishedDimming = searchActive && graphSearchRevealFrame?.phase !== 'dimming'
         if (
           isFolderHierarchyLink(link) ||
@@ -1848,6 +2264,8 @@
 
   function syncBatchedVisuals(): void {
     if (!batchedLayer) return
+    refreshClusterGeometry()
+    syncClusterOverview()
     batchedLayer.setLinesVisible(graphLinesVisible)
     batchedLayer.updateVisuals(graphBatchedVisualState())
     const searchActive = graphSearchScores.size > 0 || graphSearchContextScores.size > 0
@@ -1864,6 +2282,8 @@
 
   function replaceBatchedGraphData(data: Graph3DData): void {
     if (!batchedLayer) return
+    refreshClusterGeometry()
+    syncClusterOverview()
     batchedLayer.setLinesVisible(graphLinesVisible)
     const visuals = graphBatchedVisualState()
     if (!batchedLayer.replaceData(data, visuals)) batchedLayer.setData(data, visuals)
@@ -2218,6 +2638,7 @@
 
   /** Route native Graph-menu commands to this pane's live graph controller. */
   function handleGraphMenuAction(action: GraphMenuAction): void {
+    if (topicTreeActive) return
     if (workspace.activePaneId !== paneId || workspace.focusedTab?.kind !== 'graph') return
     routeGraphMenuAction(action, {
       presentationActive,
@@ -2767,16 +3188,35 @@
   }
 
   function handleLayoutEvent(event: GraphLayoutEvent): void {
+    if (layoutInitializeRequestId !== null) {
+      if (event.type === 'ready' && event.requestId === layoutInitializeRequestId) {
+        layoutInitializeRequestId = null
+      } else if (
+        event.type === 'error' &&
+        (event.requestId === null || event.requestId === layoutInitializeRequestId)
+      ) {
+        layoutInitializeRequestId = null
+      } else return
+    }
     if (event.type === 'error') {
       console.warn('Graph layout worker failed:', event.message)
       cancelLayoutModeTransition()
       pendingGraphDragRelease = null
+      pendingClusterArrangement = null
+      if (clusterDrag) {
+        applyGraphLayoutPositionsInOrder(getLiveGraphData().nodes, clusterDrag.before.positions)
+        clusterDrag = null
+        if (graphControls) graphControls.enabled = true
+        batchedLayer?.syncPositions()
+      }
+      arrangementStatus = 'The graph layout stopped. Reload the graph to try arranging again.'
       layoutWorkerState = 'paused'
       setGraphInteractiveQuality(false)
       settleGraphAnimation()
       return
     }
     if (event.type === 'state') {
+      if (pendingClusterArrangement === event.requestId) pendingClusterArrangement = null
       // Worker messages are ordered. Once the release request is acknowledged,
       // every later snapshot includes the final pin/unpin position and no
       // renderer-side override is necessary.
@@ -2800,6 +3240,9 @@
     }
     if (event.revision !== layoutRevision || !currentGraph3DData) return
     if (presentationActive) return
+    // Pause snapshots cannot overwrite the rigid pointer gesture or the final
+    // renderer positions while the worker acknowledges an arrangement.
+    if (clusterDrag || pendingClusterArrangement !== null) return
 
     const positionOverride = draggingNode
       ? {
@@ -2900,8 +3343,12 @@
     data: GraphData,
     graph3DData: Graph3DData,
     initialAlpha = 1,
-    animateCachedRestore = false
+    animateCachedRestore = false,
+    ignoreCache = false
   ): boolean {
+    abortClusterDragForDataChange()
+    ensureClusterArrangement()
+    pendingClusterArrangement = null
     cancelLayoutModeTransition()
     pendingGraphDragRelease = null
     layoutWorkerState = 'uninitialized'
@@ -2916,6 +3363,7 @@
     layoutNodesInVisualOrder = true
     layoutLastLabelUpdateAt = 0
     const bundle = buildGraphLayoutInputs(graph3DData, degreeMap, currentLevel, currentColoringMode)
+    if (semanticClusterMode()) bundle.settings.clusterSpacing = clusterArrangement.spacing
     bundle.settings.alpha = initialAlpha
     const collectionIdentity = get(activeCollectionId) ?? get(activeCollection)?.path ?? 'unknown'
     layoutCacheKey = createGraphPositionCacheKey({
@@ -2924,9 +3372,13 @@
       revision: layoutRevision,
       scope: effectiveFolderScopePath(),
       settings: {
-        // v4 adds wider semantic-group seeds and weaker cross-group springs.
-        engine: 'd3-force-3d-worker-v4',
+        engine: 'd3-force-3d-worker-v5',
         groupingMode: currentColoringMode,
+        shardId: get(activeShardId),
+        clusterSpacing: bundle.settings.clusterSpacing ?? 0,
+        groupAnchors: semanticClusterMode()
+          ? clusterArrangement.anchors.map((anchor) => ({ ...anchor }))
+          : [],
         clusterStrength: bundle.settings.clusterStrength ?? 0,
         chargeTheta: bundle.settings.chargeTheta ?? 1,
         linkStrength: bundle.settings.linkStrength ?? 0
@@ -2935,7 +3387,7 @@
 
     const initialPositions = packGraphNodePositions(graph3DData.nodes)
     const visibleStartPositions = animateCachedRestore ? initialPositions.slice() : null
-    const cached = persistentPositionCache?.get(layoutCacheKey)
+    const cached = ignoreCache ? null : persistentPositionCache?.get(layoutCacheKey)
     let completeCacheHit = false
     if (cached) {
       const restored = restoreGraphPositions(layoutNodeIds, cached)
@@ -2971,13 +3423,17 @@
       )
     }
 
-    layoutClient.initialize({
+    if (topicTreeActive && !completeCacheHit) resumeLayoutAfterTopicTree = true
+    layoutInitializeRequestId = layoutClient.initialize({
       revision: layoutRevision,
       nodes: bundle.nodes,
       links: bundle.links,
       settings: bundle.settings,
       initialPositions,
-      autoStart: !completeCacheHit
+      groupAnchors: semanticClusterMode()
+        ? clusterArrangement.anchors.map((anchor) => ({ ...anchor }))
+        : [],
+      autoStart: !completeCacheHit && !topicTreeActive
     })
     return completeCacheHit
   }
@@ -3008,6 +3464,8 @@
   function feedData(data: GraphData, animateTopologyChange = false) {
     if (!graph) return
     if (lastFedData === data && currentGraph3DData) return
+    abortClusterDragForDataChange()
+    arrangementHistory = []
     cancelPendingAutoFit()
     const feedGeneration = ++graphFeedGeneration
     const feedSpan = graphPerformance.beginSpan('graph.feed-data', {
@@ -3180,6 +3638,8 @@
    */
   function applyGraphDelta(next: GraphData, delta: GraphDelta) {
     if (!graph) return
+    abortClusterDragForDataChange()
+    arrangementHistory = []
     const deltaSpan = graphPerformance.beginSpan('graph.apply-delta', {
       addedNodes: delta.addedNodes.length,
       removedNodes: delta.removedNodeIds.size,
@@ -3406,6 +3866,12 @@
     clusterHullLayer?.dispose()
     clusterHullLayer = null
     clusterLabels = []
+    clusterGeometry.clear()
+    clusterOverviewLayer?.dispose()
+    clusterOverviewLayer = null
+    clusterOverviewActive = false
+    clusterOverviewLinks.clear()
+    clusterConnectionLabels = []
     requestGraphRender()
   }
 
@@ -3472,6 +3938,7 @@
     suppliedGroups?: ReadonlyMap<GraphHullId, ForceNode[]>
   ) {
     if (!graph) return
+    if (!clusterDrag) refreshClusterGeometry()
 
     // Only show enclosures in modes with an explicit visible grouping.
     if (!isHullMode()) {
@@ -3483,6 +3950,7 @@
     // are hidden and no legend/file-tree group needs to be surfaced.
     if (!hullsShouldBeVisible()) {
       clusterHullLayer?.setVisible(false)
+      updateClusterLabelPositions()
       return
     }
     // Reuse the cached hulls after Shapes is toggled back on. The previous
@@ -3531,6 +3999,7 @@
       id: groupId,
       label: hullLabel(groupId),
       color: hullColor(groupId),
+      simple: semanticClusterMode(),
       points: cnodes.map((node) => ({
         nodeId: node.id,
         x: node.x ?? 0,
@@ -3548,7 +4017,7 @@
       movementThreshold: presentationActive ? 2 : 6,
       partial
     })
-    clusterHullLayer.setHighlightedGroup(activeHullHighlightId())
+    clusterHullLayer.setHighlightedGroup(activeHullHighlightId() ?? hoveredClusterLabelId)
     hullSpan.end({ rebuilt })
     if (rebuilt > 0) requestGraphRender()
     updateClusterLabelPositions()
@@ -3590,23 +4059,130 @@
    * Called during camera movement or simulation ticks.
    */
   function updateClusterLabelPositions() {
-    if (!graph || !isHullMode() || !clusterHullLayer) return
-    if (currentColoringMode === 'folder') {
+    if (!graph) return
+    if (!semanticClusterMode()) {
       if (clusterLabels.length > 0) clusterLabels = []
       return
     }
-
-    clusterLabels = clusterHullLayer.centroids().map((centroid) => {
-      const pos = projectToScreen(centroid.x, centroid.y, centroid.z)
-      return {
-        id: centroid.id,
-        label: centroid.label,
-        paletteIndex: hullPaletteIndex(centroid.id),
-        screenX: pos.x,
-        screenY: pos.y,
-        visible: pos.visible
-      }
+    if (shouldShowClusterOverview() !== clusterOverviewActive) {
+      syncClusterOverview()
+      batchedLayer?.updateVisuals(graphBatchedVisualState())
+      requestGraphRender()
+    }
+    const canvas = graph.renderer().domElement
+    const candidates = [...clusterGeometry.values()].flatMap((group) => {
+      const position = projectToScreen(group.x, group.y, group.z)
+      if (!position.visible) return []
+      const pinned = clusterArrangement.anchors.some(
+        (anchor) => anchor.id === clusterAnchorId(group.id)
+      )
+      return [
+        {
+          id: group.id,
+          label: hullLabel(group.id),
+          x: position.x,
+          y: position.y,
+          count: topicLabelCounts.get(Number(group.id)) ?? group.count,
+          pinned,
+          priority:
+            clusterDrag?.id === group.id
+              ? 100
+              : activeHullHighlightId() === group.id
+                ? 50
+                : pinned
+                  ? 10
+                  : 0
+        }
+      ]
     })
+    const placements = placeClusterLabels(candidates, canvas.clientWidth, canvas.clientHeight, [
+      {
+        left: 0,
+        right: canvas.clientWidth,
+        top: 0,
+        bottom: currentColoringMode === 'custom-cluster' ? 90 : 65
+      },
+      {
+        left: 0,
+        right: canvas.clientWidth,
+        top: canvas.clientHeight - 55,
+        bottom: canvas.clientHeight
+      }
+    ])
+    // Keep the grabbed label under the same point of the pointer; collision
+    // avoidance resumes on drop instead of moving its handle mid-gesture.
+    if (clusterDrag) {
+      const candidate = candidates.find((item) => item.id === clusterDrag?.id)
+      const previous = clusterLabels.find((item) => item.id === clusterDrag?.id)
+      if (candidate && previous) {
+        const index = placements.findIndex((item) => item.id === candidate.id)
+        if (index >= 0) placements.splice(index, 1)
+        placements.unshift({
+          ...candidate,
+          anchorX: candidate.x,
+          anchorY: candidate.y,
+          x: candidate.x + clusterDrag.labelOffset.x,
+          y: candidate.y + clusterDrag.labelOffset.y,
+          width: previous.width
+        })
+      }
+    }
+    clusterLabels = placements
+      .sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }))
+      .map((item) => ({
+        id: item.id,
+        label: item.label,
+        paletteIndex: hullPaletteIndex(item.id),
+        screenX: item.x,
+        screenY: item.y,
+        visible: true,
+        anchorX: item.anchorX,
+        anchorY: item.anchorY,
+        width: item.width,
+        count: item.count,
+        moveCount: clusterGeometry.get(item.id)?.count ?? item.count,
+        pinned: item.pinned
+      }))
+    const counts: typeof clusterConnectionLabels = []
+    if (clusterOverviewActive && clusterOverviewLayer) {
+      for (const connection of [...clusterOverviewLayer.connections].sort(
+        (a, b) => b.count - a.count
+      )) {
+        if (counts.length >= 24) break
+        const source = clusterGeometry.get(connection.source),
+          target = clusterGeometry.get(connection.target)
+        if (!source || !target) continue
+        const pos = projectToScreen(
+          (source.x + target.x) / 2,
+          (source.y + target.y) / 2,
+          (source.z + target.z) / 2
+        )
+        if (
+          !pos.visible ||
+          pos.x < 20 ||
+          pos.x > canvas.clientWidth - 20 ||
+          pos.y < 70 ||
+          pos.y > canvas.clientHeight - 60
+        )
+          continue
+        if (
+          clusterLabels.some(
+            (label) =>
+              Math.abs(label.screenX - pos.x) < label.width / 2 + 20 &&
+              Math.abs(label.screenY - pos.y) < 30
+          ) ||
+          counts.some((label) => Math.abs(label.x - pos.x) < 35 && Math.abs(label.y - pos.y) < 22)
+        )
+          continue
+        counts.push({
+          x: pos.x,
+          y: pos.y,
+          count: connection.count,
+          title: `${hullLabel(source.id)} ↔ ${hullLabel(target.id)}: ${connection.count} connections`
+        })
+      }
+    }
+    clusterConnectionLabels = counts
   }
 
   /** Keep enclosure shells responsive without rebuilding them for every worker snapshot. */
@@ -3619,6 +4195,7 @@
 
     const graphData = getLiveGraphData()
     const nodes = graphData.nodes as ForceNode[]
+    refreshClusterGeometry()
 
     recomputeLayoutGroupCentroids(nodes)
 
@@ -3637,6 +4214,7 @@
    * Handle engine stop: final cluster sphere update when simulation completes.
    */
   function handleEngineStop() {
+    refreshClusterGeometry()
     scheduleLabelUpdate()
     if ((!presentationActive || presentationPaused) && isHullMode() && graph) {
       updateClusterSpheres(true)
@@ -3763,7 +4341,7 @@
       else settleGraphAnimation()
 
       // Optional camera focus animation on node select
-      if (n && graph) {
+      if (n && graph && !topicTreeActive) {
         const forceNode = liveNodesById.get(n.id)
         if (forceNode && forceNode.x != null) {
           focusCameraOnNode(forceNode)
@@ -3967,6 +4545,7 @@
   }
 
   function handleKeyDown(e: KeyboardEvent) {
+    if (topicTreeActive) return
     // Cmd/Ctrl+F: toggle graph search overlay
     if ((e.metaKey || e.ctrlKey) && e.key === 'f') {
       e.preventDefault()
@@ -4339,7 +4918,7 @@
   function updateBatchedHover(clientX: number, clientY: number, forceLinkPick = false): void {
     const previousNode = hoveredNode
     const previousEdge = hoveredEdge
-    if (!batchedLayer || presentationActive || draggingNode) {
+    if (!batchedLayer || presentationActive || draggingNode || clusterDrag) {
       hoveredNode = null
       hoveredEdge = null
       syncFolderHoverVisuals(previousNode, previousEdge)
@@ -4448,6 +5027,7 @@
   }
 
   function onBatchedPointerDown(event: PointerEvent): void {
+    if (clusterDrag) return
     if (event.button !== 0) return
     const node = pickBatchedNode(event.clientX, event.clientY)
     // Empty-space pointer gestures belong to OrbitControls. Keep the reveal
@@ -4737,6 +5317,7 @@
 
   onDestroy(() => {
     destroyed = true
+    abortClusterDragForDataChange()
     cancelLayoutModeTransition()
     graphSearchGeneration++
     cancelGraphSearchReveal(false)
@@ -4881,7 +5462,12 @@
     void window.api
       .setMenuContext({
         active: true,
-        ready: !!graph && !!currentData && currentData.nodes.length > 0 && !currentError,
+        ready:
+          !topicTreeActive &&
+          !!graph &&
+          !!currentData &&
+          currentData.nodes.length > 0 &&
+          !currentError,
         labelsVisible: graphLabelsVisible,
         linesVisible: graphLinesVisible,
         shapesVisible: graphShapesVisible,
@@ -4919,6 +5505,7 @@
           : `Knowledge graph with ${currentData.nodes.length} node${currentData.nodes.length === 1 ? '' : 's'}`
         : 'Knowledge graph'}
       style:visibility={currentData &&
+      !topicTreeActive &&
       currentData.nodes.length > 0 &&
       !currentError &&
       webglSupported
@@ -5022,10 +5609,10 @@
     {/if}
 
     <!-- Proximity node labels (document mode only, distance-based) -->
-    {#if graphLabelsVisible && visibleLabels.length > 0}
+    {#if !topicTreeActive && graphLabelsVisible && visibleLabels.length > 0}
       <div class="proximity-labels">
         {#each visibleLabels as lbl (lbl.id)}
-          {#if !presentationActive || presentationVisibleNodeIds.has(lbl.id)}
+          {#if (!presentationActive || presentationVisibleNodeIds.has(lbl.id)) && !clusterLabels.some((cluster) => Math.abs(cluster.screenX - lbl.x) < cluster.width / 2 + 45 && Math.abs(cluster.screenY - lbl.y) < 30)}
             {#if lbl.kind === 'folder'}
               <button
                 type="button"
@@ -5066,11 +5653,40 @@
           <span class="view-mode-label">{currentViewMode.label}</span>
           <span class="material-symbols-outlined view-mode-caret">arrow_drop_down</span>
         </button>
-        <GraphUnconnectedFilter
-          count={unconnectedNodeIds.size}
-          active={currentUnconnectedHighlight}
-          ontoggle={toggleGraphUnconnectedHighlight}
-        />
+        {#if currentColoringMode === 'custom-cluster'}
+          <select
+            class="graph-view-mode-trigger"
+            class:topic-layout-in-groups={!topicTreeActive}
+            aria-label="Topics visualization"
+            value={topicLayout}
+            onchange={(event) => setTopicLayout(event.currentTarget.value)}
+          >
+            <option value="groups">Groups</option>
+            <option value="tree">Link tree</option>
+          </select>
+        {/if}
+        {#if !topicTreeActive}
+          <GraphUnconnectedFilter
+            count={unconnectedNodeIds.size}
+            active={currentUnconnectedHighlight}
+            ontoggle={toggleGraphUnconnectedHighlight}
+          />
+          {#if semanticClusterMode()}
+            <GraphClusterControls
+              groupKind={arrangementGroupKind()}
+              spacing={clusterArrangement.spacing}
+              pinnedCount={clusterArrangement.anchors.length}
+              canUndo={arrangementHistory.length > 0}
+              disabled={clusterDrag !== null ||
+                pendingClusterArrangement !== null ||
+                presentationActive}
+              status={arrangementStatus}
+              onspacing={changeClusterSpacing}
+              onundo={undoClusterArrangement}
+              onreset={resetClusterArrangement}
+            />
+          {/if}
+        {/if}
       </div>
       {#if viewModeMenuOpen && viewModeBtnEl}
         <PopoverMenu
@@ -5082,472 +5698,521 @@
         />
       {/if}
 
-      <!-- Level tab switcher + pop-out button -->
-      <div class="graph-level-switcher" role="tablist">
-        <button
-          class="level-tab"
-          class:active={currentLevel === 'document'}
-          onclick={() => setGraphLevel('document')}>Documents</button
-        >
-        <button
-          class="level-tab"
-          class:active={currentLevel === 'chunk'}
-          onclick={() => setGraphLevel('chunk')}>Chunks</button
-        >
-        {#if !workspace.isPopup}
-          <button
-            class="level-tab graph-popout-btn"
-            title="Pop out graph"
-            onclick={() => {
-              const collection = get(activeCollection)
-              const colId = get(activeCollectionId)
-              window.api.openPopup({
-                kind: 'graph',
-                collectionId: colId ?? undefined,
-                collectionPath: collection?.path,
-                graphLevel: currentLevel,
-                graphColoringMode: currentColoringMode,
-                shardId: get(activeShardId) ?? undefined,
-                graphPathFilter: currentPathFilter ?? undefined
-              })
-            }}
-          >
-            <span class="material-symbols-outlined" style="font-size: 16px;"
-              >picture_in_picture_alt</span
-            >
-          </button>
-        {/if}
-      </div>
-
-      <GraphPresentationControl
-        active={presentationActive}
-        paused={presentationPaused}
-        revealed={presentationRevealedCount}
-        total={presentationActive
-          ? presentationTotal
-          : currentColoringMode === 'folder'
-            ? nodeCount
-            : currentData.nodes.length}
-        startsFromSelection={currentSelected != null}
-        statusMessage={presentationStatusMessage}
-        onstart={startGraphPresentation}
-        onpause={pauseGraphPresentation}
-        onresume={continueGraphPresentation}
-        onreset={resetGraphPresentation}
-      />
-
-      <!-- Graph search overlay -->
-      {#if graphSearchVisible}
-        <div class="graph-search-overlay" style="left: {searchPanelX}px; bottom: {searchPanelY}px;">
-          <span
-            role="separator"
-            aria-label="Drag to reposition search overlay"
-            class="graph-search-drag-handle"
-            class:grabbing={isDraggingSearch}
-            onpointerdown={(e) => {
-              isDraggingSearch = true
-              ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-            }}
-            onpointermove={(e) => {
-              if (!isDraggingSearch || !containerEl) return
-              const rect = containerEl.getBoundingClientRect()
-              searchPanelX = Math.max(0, Math.min(e.clientX - rect.left - 12, rect.width - 280))
-              searchPanelY = Math.max(0, Math.min(rect.bottom - e.clientY - 12, rect.height - 48))
-            }}
-            onpointerup={(e) => {
-              isDraggingSearch = false
-              ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
-            }}
-          >
-            <span class="material-symbols-outlined" style="font-size: 14px; opacity: 0.4;"
-              >drag_indicator</span
-            >
-          </span>
-          <span class="material-symbols-outlined" style="font-size: 16px; opacity: 0.5;"
-            >search</span
-          >
-          <input
-            type="text"
-            class="graph-search-input"
-            placeholder="Search graph…"
-            value={graphSearchQuery}
-            oninput={(e) => onGraphSearchInput((e.currentTarget as HTMLInputElement).value)}
-            onkeydown={(e) => {
-              if (e.key !== 'Escape' && !((e.metaKey || e.ctrlKey) && e.key === 'f')) {
-                e.stopPropagation()
-              }
+      {#if topicTreeActive}
+        {#if currentLocalTopics.length === 0}
+          <div class="graph-empty">
+            <p>No topic members in this scope.</p>
+          </div>
+        {:else}
+          <GraphTopicTree
+            data={currentData}
+            topics={currentLocalTopics}
+            palette={currentCustomClusterPalette}
+            selected={currentSelected}
+            onselect={(node) => {
+              selectGraphNode(node)
+              if (node) openGraphNode(node)
             }}
           />
-          {#if graphSearchQuery.length > 0}
-            <button class="graph-search-clear" onclick={clearGraphSearch} title="Clear search"
-              >×</button
-            >
-          {/if}
-          {#if graphSearchLoading}
-            <span class="material-symbols-outlined spinning" style="font-size: 16px; opacity: 0.5;"
-              >progress_activity</span
-            >
-          {/if}
-          {#if graphSearchError}
-            <span
-              class="material-symbols-outlined"
-              style="font-size: 16px; color: var(--color-error, #ef4444);"
-              title={graphSearchError}>error</span
-            >
-          {/if}
-          {#if graphSearchQuery.length >= 2 && !graphSearchLoading && !graphSearchError}
-            <span class="graph-search-count">
-              {graphSearchResultCount > 0
-                ? `${graphSearchResultCount} file${graphSearchResultCount === 1 ? '' : 's'}`
-                : 'No matches'}
-            </span>
-          {/if}
-        </div>
-      {/if}
-
-      <!-- Folder highlight badge -->
-      {#if currentHighlightedFolder}
-        <div
-          class="graph-folder-badge"
-          class:has-path-filter={!!currentPathFilter || !!currentShardScope}
-          class:has-two-path-filters={!!currentPathFilter && !!currentShardScope}
-        >
-          <span class="material-symbols-outlined folder-badge-icon">folder_open</span>
-          <span class="folder-badge-text">{currentHighlightedFolder}</span>
+        {/if}
+      {:else}
+        <!-- Level tab switcher + pop-out button -->
+        <div class="graph-level-switcher" role="tablist">
           <button
-            class="folder-badge-close"
-            onclick={() => setGraphHighlightedFolder(null)}
-            title="Clear folder highlight">×</button
+            class="level-tab"
+            class:active={currentLevel === 'document'}
+            onclick={() => setGraphLevel('document')}>Documents</button
           >
-        </div>
-      {/if}
-
-      <!-- Group enclosure labels (screen-projected from 3D centroids) -->
-      {#if graphLabelsVisible && isHullMode() && clusterLabels.length > 0}
-        {#each clusterLabels as label}
-          {#if label.visible}
-            <div
-              class="cluster-label"
-              class:cluster-label-muted={activeHullHighlightId() != null &&
-                label.id !== activeHullHighlightId()}
-              data-graph-export-label
-              style="left: {label.screenX}px; top: {label.screenY}px; color: {paletteTextColor(
-                hullPalette(),
-                label.paletteIndex,
-                getBackgroundColor()
-              )}"
-            >
-              {label.label}
-            </div>
-          {/if}
-        {/each}
-      {/if}
-
-      {#if currentData.edges.length === 0 && currentLevel !== 'chunk'}
-        <div class="graph-notice">
-          {currentColoringMode === 'folder'
-            ? 'No document links found. The folder hierarchy is still available.'
-            : 'No link connections found.'}
-        </div>
-      {/if}
-
-      <GraphPerformanceWarning {nodeCount} />
-
-      <GraphDisplayControls
-        searchOpen={graphSearchVisible}
-        labelsVisible={graphLabelsVisible}
-        linesVisible={graphLinesVisible}
-        shapesVisible={graphShapesVisible}
-        shapesAvailable={isHullMode()}
-        onsearch={openGraphSearch}
-        ontogglelabels={toggleGraphLabels}
-        ontogglelines={toggleGraphLines}
-        ontoggleshapes={toggleGraphShapes}
-        onrecenter={recenterCamera}
-      />
-
-      <!-- Node tooltip (populated by hover handler in subtask 2-2) -->
-      {#if hoveredNode}
-        <div class="graph-tooltip" style="left: {tooltipX + 12}px; top: {tooltipY - 30}px">
-          {#if isFolderGraphNode(hoveredNode)}
-            <div class="tooltip-heading">{hoveredNode.label}</div>
-            <div class="tooltip-path">
-              {hoveredNode.is_folder_root ? 'Graph scope root' : hoveredNode.path}
-            </div>
-            <div class="tooltip-cluster">
-              {hoveredNode.folder_document_count ?? 0} document{hoveredNode.folder_document_count ===
-              1
-                ? ''
-                : 's'}
-            </div>
-          {:else}
-            <div class="tooltip-path">{hoveredNode.path}</div>
-            {#if isChunkMode() && hoveredNode.label}
-              <div class="tooltip-heading">{hoveredNode.label}</div>
-            {/if}
-          {/if}
-          {#if !isFolderGraphNode(hoveredNode) && currentColoringMode === 'custom-cluster'}
-            {#if hoveredNode.custom_cluster_ids && hoveredNode.custom_cluster_ids.length > 0}
-              {#each hoveredNode.custom_cluster_ids as topicId, i}
-                <div class="tooltip-cluster">
-                  {topicName(topicId)} · {Math.round(
-                    (hoveredNode.custom_cluster_scores?.[i] ?? 0) * 100
-                  )}%
-                </div>
-              {/each}
-            {:else if hoveredNode.chunk_index == null}
-              <div class="tooltip-cluster">Unassigned</div>
-            {/if}
-          {:else if !isFolderGraphNode(hoveredNode) && hoveredNode.cluster_id != null && currentData}
-            {@const cluster = currentData.clusters.find((c) => c.id === hoveredNode!.cluster_id)}
-            {#if cluster}
-              <div class="tooltip-cluster">{cluster.label}</div>
-            {/if}
-          {/if}
-        </div>
-      {/if}
-
-      <!-- Edge tooltip (populated by hover handler in subtask 2-2) -->
-      {#if hoveredEdge && !hoveredNode && !isFolderHierarchyLink(hoveredEdge)}
-        {@const edgeSrc =
-          hoveredEdge.source && typeof hoveredEdge.source === 'object'
-            ? (hoveredEdge.source as ForceNode)
-            : null}
-        {@const edgeTgt =
-          hoveredEdge.target && typeof hoveredEdge.target === 'object'
-            ? (hoveredEdge.target as ForceNode)
-            : null}
-        <div
-          class="graph-tooltip edge-tooltip"
-          style="left: {tooltipX + 12}px; top: {tooltipY - 30}px"
-        >
-          {#if hoveredEdge.relationship_type}
-            <div class="edge-tooltip-type">
-              <span
-                class="edge-tooltip-dot"
-                style="background: {hoveredEdge.edge_cluster_id != null
-                  ? edgeClusterColor(hoveredEdge.edge_cluster_id, currentEdgePalette)
-                  : 'rgba(255,255,255,0.5)'}"
-              ></span>
-              {hoveredEdge.relationship_type}
-            </div>
-          {/if}
-          {#if edgeSrc && edgeTgt}
-            <div class="edge-tooltip-nodes">{edgeSrc.path} → {edgeTgt.path}</div>
-          {/if}
-          {#if hoveredEdge.field}
-            <div class="edge-tooltip-field">via frontmatter: {hoveredEdge.field}</div>
-          {/if}
-          {#if hoveredEdge.strength != null}
-            <div class="edge-tooltip-strength">
-              <span class="edge-tooltip-strength-label">Strength</span>
-              <div class="edge-tooltip-bar">
-                <div
-                  class="edge-tooltip-bar-fill"
-                  style="width: {Math.round((hoveredEdge.strength ?? 0) * 100)}%"
-                ></div>
-              </div>
-              <span class="edge-tooltip-strength-value"
-                >{Math.round((hoveredEdge.strength ?? 0) * 100)}%</span
-              >
-            </div>
-          {/if}
-          {#if hoveredEdge.context_text}
-            <div class="edge-tooltip-context">
-              {hoveredEdge.context_text.length > 120
-                ? hoveredEdge.context_text.slice(0, 120) + '…'
-                : hoveredEdge.context_text}
-            </div>
-          {/if}
-        </div>
-      {/if}
-
-      {#if backgroundContextMenuOpen}
-        <GraphBackgroundContextMenu
-          x={contextMenuX}
-          y={contextMenuY}
-          labelsVisible={graphLabelsVisible}
-          busy={!graph || currentLoading}
-          exporting={graphScreenshotExporting}
-          ondismiss={dismissBackgroundContextMenu}
-          onrecenter={handleBackgroundRecenter}
-          ontogglelabels={handleBackgroundToggleLabels}
-          onmanagetopics={handleManageTopics}
-          onscreenshot={() => handleBackgroundScreenshot(false)}
-          onscreenshottransparent={() => handleBackgroundScreenshot(true)}
-        />
-      {/if}
-
-      <!-- Context menu -->
-      {#if contextMenuNode && !isFolderGraphNode(contextMenuNode)}
-        <button
-          type="button"
-          class="context-menu-backdrop"
-          aria-label="Close context menu"
-          onclick={() => (contextMenuNode = null)}
-          oncontextmenu={(e) => {
-            e.preventDefault()
-            contextMenuNode = null
-          }}
-        ></button>
-        <div class="context-menu" style="left: {contextMenuX}px; top: {contextMenuY}px">
-          <div class="context-menu-header">{contextMenuNode.path.split('/').pop()}</div>
-          <button class="context-menu-item" onclick={handleContextMenuOpen}>
-            <span class="material-symbols-outlined">open_in_new</span>
-            Open in tab
-          </button>
-          <button class="context-menu-item" onclick={handleContextMenuPreview}>
-            <span class="material-symbols-outlined">preview</span>
-            Preview
-          </button>
-          <button class="context-menu-item" onclick={handleContextMenuSelect}>
-            <span class="material-symbols-outlined">radio_button_checked</span>
-            Select node
-          </button>
-        </div>
-      {/if}
-
-      <!-- Legend filters for the active view mode (mode switching lives in the top-left dropdown) -->
-      {#if (currentColoringMode === 'cluster' && getClusters().length > 0) || (currentColoringMode === 'custom-cluster' && getCustomClusters().length > 0) || (currentColoringMode === 'folder' && folderColorMap.size > 0)}
-        <div class="graph-legend">
-          <div class="legend-header">
-            <span class="legend-title">{graphLegendTitle()}</span>
+          <button
+            class="level-tab"
+            class:active={currentLevel === 'chunk'}
+            onclick={() => setGraphLevel('chunk')}>Chunks</button
+          >
+          {#if !workspace.isPopup}
             <button
-              class="legend-toggle"
-              onclick={toggleLegend}
-              title={legendVisible ? 'Hide legend' : 'Show legend'}
+              class="level-tab graph-popout-btn"
+              title="Pop out graph"
+              onclick={() => {
+                const collection = get(activeCollection)
+                const colId = get(activeCollectionId)
+                window.api.openPopup({
+                  kind: 'graph',
+                  collectionId: colId ?? undefined,
+                  collectionPath: collection?.path,
+                  graphLevel: currentLevel,
+                  graphColoringMode: currentColoringMode,
+                  shardId: get(activeShardId) ?? undefined,
+                  graphPathFilter: currentPathFilter ?? undefined
+                })
+              }}
             >
-              <span class="material-symbols-outlined"
-                >{legendVisible ? 'expand_less' : 'expand_more'}</span
+              <span class="material-symbols-outlined" style="font-size: 16px;"
+                >picture_in_picture_alt</span
               >
             </button>
-          </div>
-          {#if legendVisible}
-            <div class="legend-items">
-              {#if currentColoringMode === 'cluster'}
-                {#each getClusters() as cluster}
-                  <button
-                    class="legend-item legend-item-clickable"
-                    class:legend-item-active={highlightedClusterId === cluster.id}
-                    onclick={() => toggleClusterHighlight(cluster.id)}
-                    title={highlightedClusterId === cluster.id
-                      ? `Clear ${cluster.label} highlight`
-                      : `Highlight all members of ${cluster.label}`}
-                  >
-                    <span class="legend-dot" style="background: {cluster.color}"></span>
-                    <span class="legend-label">{cluster.label}</span>
-                    <span class="legend-count">{cluster.member_count}</span>
-                  </button>
-                {/each}
-                {#if highlightedClusterId != null}
-                  <button
-                    class="legend-clear-filter"
-                    onclick={clearClusterHighlight}
-                    title="Clear cluster highlight"
-                    style="margin-top: 4px; width: 100%;"
-                  >
-                    <span class="material-symbols-outlined" style="font-size: 14px;"
-                      >filter_alt_off</span
-                    >
-                    <span style="font-size: 10px;">Clear</span>
-                  </button>
-                {/if}
-              {:else if currentColoringMode === 'custom-cluster'}
-                {#each getCustomClusters() as cluster}
-                  <button
-                    class="legend-item legend-item-clickable"
-                    class:legend-item-active={highlightedTopicId === cluster.id}
-                    onclick={() => toggleTopicHighlight(cluster.id)}
-                    title={highlightedTopicId === cluster.id
-                      ? `Clear ${cluster.label} highlight`
-                      : `Highlight all members of ${cluster.label}`}
-                  >
-                    <span class="legend-dot" style="background: {cluster.color}"></span>
-                    <span class="legend-label">{cluster.label}</span>
-                    <span class="legend-count">{cluster.member_count}</span>
-                  </button>
-                {/each}
-                {#if getUnassignedCount() > 0}
-                  <div class="legend-item legend-item-unassigned">
-                    <span class="legend-dot" style="background: {getDefaultNodeColor()}"></span>
-                    <span class="legend-label">Unassigned</span>
-                    <span class="legend-count">{getUnassignedCount()}</span>
-                  </div>
-                {/if}
-                {#if highlightedTopicId != null}
-                  <button
-                    class="legend-clear-filter"
-                    onclick={clearTopicHighlight}
-                    title="Clear topic highlight"
-                    style="margin-top: 4px; width: 100%;"
-                  >
-                    <span class="material-symbols-outlined" style="font-size: 14px;"
-                      >filter_alt_off</span
-                    >
-                    <span style="font-size: 10px;">Clear</span>
-                  </button>
-                {/if}
-              {:else if currentColoringMode === 'folder'}
-                {#each getFolderLegendItems() as item}
-                  <button
-                    class="legend-item legend-item-clickable"
-                    class:legend-item-active={currentHighlightedFolder === item.path}
-                    onclick={() => setGraphHighlightedFolder(item.path)}
-                    title={currentHighlightedFolder === item.path
-                      ? `Clear ${item.label} highlight`
-                      : `Highlight ${item.label}`}
-                  >
-                    <span class="legend-dot" style="background: {item.color}"></span>
-                    <span class="legend-label">{item.label}</span>
-                    <span class="legend-count">{item.count}</span>
-                  </button>
-                {/each}
-                {#if currentHighlightedFolder}
-                  <button
-                    class="legend-clear-filter"
-                    onclick={() => setGraphHighlightedFolder(null)}
-                    title="Clear folder highlight"
-                    style="margin-top: 4px; width: 100%;"
-                  >
-                    <span class="material-symbols-outlined" style="font-size: 14px;"
-                      >filter_alt_off</span
-                    >
-                    <span style="font-size: 10px;">Clear</span>
-                  </button>
-                {/if}
-              {/if}
-              {#if getEdgeClusters().length > 0}
-                <div class="legend-separator"></div>
-                <div class="legend-section-title">
-                  <span>Edge Types</span>
-                  {#if currentEdgeFilter !== null}
-                    <button
-                      class="legend-clear-filter"
-                      onclick={clearEdgeFilter}
-                      title="Show all edges"
-                    >
-                      <span class="material-symbols-outlined">filter_alt_off</span>
-                    </button>
-                  {/if}
-                </div>
-                {#each getEdgeClusters() as ec}
-                  <button
-                    class="legend-item legend-item-clickable"
-                    class:legend-item-muted={isEdgeClusterFiltered(ec.id)}
-                    onclick={() => toggleLegendEdgeCluster(ec.id)}
-                    title={isEdgeClusterFiltered(ec.id)
-                      ? `Show ${ec.label} edges`
-                      : `Hide ${ec.label} edges`}
-                  >
-                    <span class="legend-line" style="background: {ec.color}"></span>
-                    <span class="legend-label">{ec.label}</span>
-                    <span class="legend-count">{ec.count}</span>
-                  </button>
-                {/each}
-              {/if}
-            </div>
           {/if}
         </div>
+
+        <GraphPresentationControl
+          active={presentationActive}
+          paused={presentationPaused}
+          revealed={presentationRevealedCount}
+          total={presentationActive
+            ? presentationTotal
+            : currentColoringMode === 'folder'
+              ? nodeCount
+              : currentData.nodes.length}
+          startsFromSelection={currentSelected != null}
+          statusMessage={presentationStatusMessage}
+          onstart={startGraphPresentation}
+          onpause={pauseGraphPresentation}
+          onresume={continueGraphPresentation}
+          onreset={resetGraphPresentation}
+        />
+
+        <!-- Graph search overlay -->
+        {#if graphSearchVisible}
+          <div
+            class="graph-search-overlay"
+            style="left: {searchPanelX}px; bottom: {searchPanelY}px;"
+          >
+            <span
+              role="separator"
+              aria-label="Drag to reposition search overlay"
+              class="graph-search-drag-handle"
+              class:grabbing={isDraggingSearch}
+              onpointerdown={(e) => {
+                isDraggingSearch = true
+                ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+              }}
+              onpointermove={(e) => {
+                if (!isDraggingSearch || !containerEl) return
+                const rect = containerEl.getBoundingClientRect()
+                searchPanelX = Math.max(0, Math.min(e.clientX - rect.left - 12, rect.width - 280))
+                searchPanelY = Math.max(0, Math.min(rect.bottom - e.clientY - 12, rect.height - 48))
+              }}
+              onpointerup={(e) => {
+                isDraggingSearch = false
+                ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
+              }}
+            >
+              <span class="material-symbols-outlined" style="font-size: 14px; opacity: 0.4;"
+                >drag_indicator</span
+              >
+            </span>
+            <span class="material-symbols-outlined" style="font-size: 16px; opacity: 0.5;"
+              >search</span
+            >
+            <input
+              type="text"
+              class="graph-search-input"
+              placeholder="Search graph…"
+              value={graphSearchQuery}
+              oninput={(e) => onGraphSearchInput((e.currentTarget as HTMLInputElement).value)}
+              onkeydown={(e) => {
+                if (e.key !== 'Escape' && !((e.metaKey || e.ctrlKey) && e.key === 'f')) {
+                  e.stopPropagation()
+                }
+              }}
+            />
+            {#if graphSearchQuery.length > 0}
+              <button class="graph-search-clear" onclick={clearGraphSearch} title="Clear search"
+                >×</button
+              >
+            {/if}
+            {#if graphSearchLoading}
+              <span
+                class="material-symbols-outlined spinning"
+                style="font-size: 16px; opacity: 0.5;">progress_activity</span
+              >
+            {/if}
+            {#if graphSearchError}
+              <span
+                class="material-symbols-outlined"
+                style="font-size: 16px; color: var(--color-error, #ef4444);"
+                title={graphSearchError}>error</span
+              >
+            {/if}
+            {#if graphSearchQuery.length >= 2 && !graphSearchLoading && !graphSearchError}
+              <span class="graph-search-count">
+                {graphSearchResultCount > 0
+                  ? `${graphSearchResultCount} file${graphSearchResultCount === 1 ? '' : 's'}`
+                  : 'No matches'}
+              </span>
+            {/if}
+          </div>
+        {/if}
+
+        <!-- Folder highlight badge -->
+        {#if currentHighlightedFolder}
+          <div
+            class="graph-folder-badge"
+            class:has-path-filter={!!currentPathFilter || !!currentShardScope}
+            class:has-two-path-filters={!!currentPathFilter && !!currentShardScope}
+          >
+            <span class="material-symbols-outlined folder-badge-icon">folder_open</span>
+            <span class="folder-badge-text">{currentHighlightedFolder}</span>
+            <button
+              class="folder-badge-close"
+              onclick={() => setGraphHighlightedFolder(null)}
+              title="Clear folder highlight">×</button
+            >
+          </div>
+        {/if}
+
+        <!-- Group enclosure labels (screen-projected from 3D centroids) -->
+        {#if graphLabelsVisible && isHullMode() && clusterLabels.length > 0}
+          <svg class="cluster-leaders" aria-hidden="true">
+            {#each clusterLabels as label (label.id)}
+              <line x1={label.anchorX} y1={label.anchorY} x2={label.screenX} y2={label.screenY} />
+            {/each}
+          </svg>
+          {#each clusterLabels as label (label.id)}
+            {#if label.visible}
+              <GraphClusterLabel
+                label={label.label}
+                count={label.count}
+                moveCount={label.moveCount}
+                groupKind={arrangementGroupKind()}
+                x={label.screenX}
+                y={label.screenY}
+                width={label.width}
+                color={paletteTextColor(hullPalette(), label.paletteIndex, getBackgroundColor())}
+                pinned={label.pinned}
+                muted={activeHullHighlightId() != null && label.id !== activeHullHighlightId()}
+                disabled={presentationActive || pendingClusterArrangement !== null}
+                onclick={() =>
+                  currentColoringMode === 'cluster'
+                    ? toggleClusterHighlight(Number(label.id))
+                    : toggleTopicHighlight(Number(label.id))}
+                onrelease={() => releaseCluster(label.id)}
+                ondragstart={(x, y) => beginClusterDrag(label.id, x, y)}
+                ondragmove={moveClusterDrag}
+                ondragend={endClusterDrag}
+                onnudge={(dx, dy) => nudgeCluster(label.id, dx, dy)}
+                onhover={(active) => hoverClusterLabel(label.id, active)}
+              />
+            {/if}
+          {/each}
+        {/if}
+        {#if graphLabelsVisible}
+          {#each clusterConnectionLabels as label}
+            <span
+              class="cluster-connection-count"
+              data-graph-export-label
+              style:left={`${label.x}px`}
+              style:top={`${label.y}px`}
+              title={label.title}>{label.count}</span
+            >
+          {/each}
+        {/if}
+
+        {#if currentData.edges.length === 0 && currentLevel !== 'chunk'}
+          <div class="graph-notice">
+            {currentColoringMode === 'folder'
+              ? 'No document links found. The folder hierarchy is still available.'
+              : 'No link connections found.'}
+          </div>
+        {/if}
+
+        <GraphPerformanceWarning {nodeCount} />
+
+        <GraphDisplayControls
+          searchOpen={graphSearchVisible}
+          labelsVisible={graphLabelsVisible}
+          linesVisible={graphLinesVisible}
+          shapesVisible={graphShapesVisible}
+          shapesAvailable={isHullMode()}
+          onsearch={openGraphSearch}
+          ontogglelabels={toggleGraphLabels}
+          ontogglelines={toggleGraphLines}
+          ontoggleshapes={toggleGraphShapes}
+          onrecenter={recenterCamera}
+        />
+
+        <!-- Node tooltip (populated by hover handler in subtask 2-2) -->
+        {#if hoveredNode}
+          <div class="graph-tooltip" style="left: {tooltipX + 12}px; top: {tooltipY - 30}px">
+            {#if isFolderGraphNode(hoveredNode)}
+              <div class="tooltip-heading">{hoveredNode.label}</div>
+              <div class="tooltip-path">
+                {hoveredNode.is_folder_root ? 'Graph scope root' : hoveredNode.path}
+              </div>
+              <div class="tooltip-cluster">
+                {hoveredNode.folder_document_count ?? 0} document{hoveredNode.folder_document_count ===
+                1
+                  ? ''
+                  : 's'}
+              </div>
+            {:else}
+              <div class="tooltip-path">{hoveredNode.path}</div>
+              {#if isChunkMode() && hoveredNode.label}
+                <div class="tooltip-heading">{hoveredNode.label}</div>
+              {/if}
+            {/if}
+            {#if !isFolderGraphNode(hoveredNode) && currentColoringMode === 'custom-cluster'}
+              {#if hoveredNode.custom_cluster_ids && hoveredNode.custom_cluster_ids.length > 0}
+                {#each hoveredNode.custom_cluster_ids as topicId, i}
+                  <div class="tooltip-cluster">
+                    {topicName(topicId)} · {Math.round(
+                      (hoveredNode.custom_cluster_scores?.[i] ?? 0) * 100
+                    )}%
+                  </div>
+                {/each}
+              {:else if hoveredNode.chunk_index == null}
+                <div class="tooltip-cluster">Unassigned</div>
+              {/if}
+            {:else if !isFolderGraphNode(hoveredNode) && hoveredNode.cluster_id != null && currentData}
+              {@const cluster = currentData.clusters.find((c) => c.id === hoveredNode!.cluster_id)}
+              {#if cluster}
+                <div class="tooltip-cluster">{cluster.label}</div>
+              {/if}
+            {/if}
+          </div>
+        {/if}
+
+        <!-- Edge tooltip (populated by hover handler in subtask 2-2) -->
+        {#if hoveredEdge && !hoveredNode && !isFolderHierarchyLink(hoveredEdge)}
+          {@const edgeSrc =
+            hoveredEdge.source && typeof hoveredEdge.source === 'object'
+              ? (hoveredEdge.source as ForceNode)
+              : null}
+          {@const edgeTgt =
+            hoveredEdge.target && typeof hoveredEdge.target === 'object'
+              ? (hoveredEdge.target as ForceNode)
+              : null}
+          <div
+            class="graph-tooltip edge-tooltip"
+            style="left: {tooltipX + 12}px; top: {tooltipY - 30}px"
+          >
+            {#if hoveredEdge.relationship_type}
+              <div class="edge-tooltip-type">
+                <span
+                  class="edge-tooltip-dot"
+                  style="background: {hoveredEdge.edge_cluster_id != null
+                    ? edgeClusterColor(hoveredEdge.edge_cluster_id, currentEdgePalette)
+                    : 'rgba(255,255,255,0.5)'}"
+                ></span>
+                {hoveredEdge.relationship_type}
+              </div>
+            {/if}
+            {#if edgeSrc && edgeTgt}
+              <div class="edge-tooltip-nodes">{edgeSrc.path} → {edgeTgt.path}</div>
+            {/if}
+            {#if hoveredEdge.field}
+              <div class="edge-tooltip-field">via frontmatter: {hoveredEdge.field}</div>
+            {/if}
+            {#if hoveredEdge.strength != null}
+              <div class="edge-tooltip-strength">
+                <span class="edge-tooltip-strength-label">Strength</span>
+                <div class="edge-tooltip-bar">
+                  <div
+                    class="edge-tooltip-bar-fill"
+                    style="width: {Math.round((hoveredEdge.strength ?? 0) * 100)}%"
+                  ></div>
+                </div>
+                <span class="edge-tooltip-strength-value"
+                  >{Math.round((hoveredEdge.strength ?? 0) * 100)}%</span
+                >
+              </div>
+            {/if}
+            {#if hoveredEdge.context_text}
+              <div class="edge-tooltip-context">
+                {hoveredEdge.context_text.length > 120
+                  ? hoveredEdge.context_text.slice(0, 120) + '…'
+                  : hoveredEdge.context_text}
+              </div>
+            {/if}
+          </div>
+        {/if}
+
+        {#if backgroundContextMenuOpen}
+          <GraphBackgroundContextMenu
+            x={contextMenuX}
+            y={contextMenuY}
+            labelsVisible={graphLabelsVisible}
+            busy={!graph || currentLoading}
+            exporting={graphScreenshotExporting}
+            ondismiss={dismissBackgroundContextMenu}
+            onrecenter={handleBackgroundRecenter}
+            ontogglelabels={handleBackgroundToggleLabels}
+            onmanagetopics={handleManageTopics}
+            onscreenshot={() => handleBackgroundScreenshot(false)}
+            onscreenshottransparent={() => handleBackgroundScreenshot(true)}
+          />
+        {/if}
+
+        <!-- Context menu -->
+        {#if contextMenuNode && !isFolderGraphNode(contextMenuNode)}
+          <button
+            type="button"
+            class="context-menu-backdrop"
+            aria-label="Close context menu"
+            onclick={() => (contextMenuNode = null)}
+            oncontextmenu={(e) => {
+              e.preventDefault()
+              contextMenuNode = null
+            }}
+          ></button>
+          <div class="context-menu" style="left: {contextMenuX}px; top: {contextMenuY}px">
+            <div class="context-menu-header">{contextMenuNode.path.split('/').pop()}</div>
+            <button class="context-menu-item" onclick={handleContextMenuOpen}>
+              <span class="material-symbols-outlined">open_in_new</span>
+              Open in tab
+            </button>
+            <button class="context-menu-item" onclick={handleContextMenuPreview}>
+              <span class="material-symbols-outlined">preview</span>
+              Preview
+            </button>
+            <button class="context-menu-item" onclick={handleContextMenuSelect}>
+              <span class="material-symbols-outlined">radio_button_checked</span>
+              Select node
+            </button>
+          </div>
+        {/if}
+
+        <!-- Legend filters for the active view mode (mode switching lives in the top-left dropdown) -->
+        {#if (currentColoringMode === 'cluster' && getClusters().length > 0) || (currentColoringMode === 'custom-cluster' && getCustomClusters().length > 0) || (currentColoringMode === 'folder' && folderColorMap.size > 0)}
+          <div class="graph-legend">
+            <div class="legend-header">
+              <span class="legend-title">{graphLegendTitle()}</span>
+              <button
+                class="legend-toggle"
+                onclick={toggleLegend}
+                title={legendVisible ? 'Hide legend' : 'Show legend'}
+              >
+                <span class="material-symbols-outlined"
+                  >{legendVisible ? 'expand_less' : 'expand_more'}</span
+                >
+              </button>
+            </div>
+            {#if legendVisible}
+              <div class="legend-items">
+                {#if currentColoringMode === 'cluster'}
+                  {#each getClusters() as cluster}
+                    <button
+                      class="legend-item legend-item-clickable"
+                      class:legend-item-active={highlightedClusterId === cluster.id}
+                      onclick={() => toggleClusterHighlight(cluster.id)}
+                      title={highlightedClusterId === cluster.id
+                        ? `Clear ${cluster.label} highlight`
+                        : `Highlight all members of ${cluster.label}`}
+                    >
+                      <span class="legend-dot" style="background: {cluster.color}"></span>
+                      <span class="legend-label">{cluster.label}</span>
+                      <span class="legend-count">{cluster.member_count}</span>
+                    </button>
+                  {/each}
+                  {#if highlightedClusterId != null}
+                    <button
+                      class="legend-clear-filter"
+                      onclick={clearClusterHighlight}
+                      title="Clear cluster highlight"
+                      style="margin-top: 4px; width: 100%;"
+                    >
+                      <span class="material-symbols-outlined" style="font-size: 14px;"
+                        >filter_alt_off</span
+                      >
+                      <span style="font-size: 10px;">Clear</span>
+                    </button>
+                  {/if}
+                {:else if currentColoringMode === 'custom-cluster'}
+                  {#each getCustomClusters() as cluster}
+                    <button
+                      class="legend-item legend-item-clickable"
+                      class:legend-item-active={highlightedTopicId === cluster.id}
+                      onclick={() => toggleTopicHighlight(cluster.id)}
+                      title={highlightedTopicId === cluster.id
+                        ? `Clear ${cluster.label} highlight`
+                        : `Highlight all members of ${cluster.label}`}
+                    >
+                      <span class="legend-dot" style="background: {cluster.color}"></span>
+                      <span class="legend-label">{cluster.label}</span>
+                      <span class="legend-count">{cluster.member_count}</span>
+                    </button>
+                  {/each}
+                  {#if getUnassignedCount() > 0}
+                    <div class="legend-item legend-item-unassigned">
+                      <span class="legend-dot" style="background: {getDefaultNodeColor()}"></span>
+                      <span class="legend-label">Unassigned</span>
+                      <span class="legend-count">{getUnassignedCount()}</span>
+                    </div>
+                  {/if}
+                  {#if highlightedTopicId != null}
+                    <button
+                      class="legend-clear-filter"
+                      onclick={clearTopicHighlight}
+                      title="Clear topic highlight"
+                      style="margin-top: 4px; width: 100%;"
+                    >
+                      <span class="material-symbols-outlined" style="font-size: 14px;"
+                        >filter_alt_off</span
+                      >
+                      <span style="font-size: 10px;">Clear</span>
+                    </button>
+                  {/if}
+                {:else if currentColoringMode === 'folder'}
+                  {#each getFolderLegendItems() as item}
+                    <button
+                      class="legend-item legend-item-clickable"
+                      class:legend-item-active={currentHighlightedFolder === item.path}
+                      onclick={() => setGraphHighlightedFolder(item.path)}
+                      title={currentHighlightedFolder === item.path
+                        ? `Clear ${item.label} highlight`
+                        : `Highlight ${item.label}`}
+                    >
+                      <span class="legend-dot" style="background: {item.color}"></span>
+                      <span class="legend-label">{item.label}</span>
+                      <span class="legend-count">{item.count}</span>
+                    </button>
+                  {/each}
+                  {#if currentHighlightedFolder}
+                    <button
+                      class="legend-clear-filter"
+                      onclick={() => setGraphHighlightedFolder(null)}
+                      title="Clear folder highlight"
+                      style="margin-top: 4px; width: 100%;"
+                    >
+                      <span class="material-symbols-outlined" style="font-size: 14px;"
+                        >filter_alt_off</span
+                      >
+                      <span style="font-size: 10px;">Clear</span>
+                    </button>
+                  {/if}
+                {/if}
+                {#if getEdgeClusters().length > 0}
+                  <div class="legend-separator"></div>
+                  <div class="legend-section-title">
+                    <span>Edge Types</span>
+                    {#if currentEdgeFilter !== null}
+                      <button
+                        class="legend-clear-filter"
+                        onclick={clearEdgeFilter}
+                        title="Show all edges"
+                      >
+                        <span class="material-symbols-outlined">filter_alt_off</span>
+                      </button>
+                    {/if}
+                  </div>
+                  {#each getEdgeClusters() as ec}
+                    <button
+                      class="legend-item legend-item-clickable"
+                      class:legend-item-muted={isEdgeClusterFiltered(ec.id)}
+                      onclick={() => toggleLegendEdgeCluster(ec.id)}
+                      title={isEdgeClusterFiltered(ec.id)
+                        ? `Show ${ec.label} edges`
+                        : `Hide ${ec.label} edges`}
+                    >
+                      <span class="legend-line" style="background: {ec.color}"></span>
+                      <span class="legend-label">{ec.label}</span>
+                      <span class="legend-count">{ec.count}</span>
+                    </button>
+                  {/each}
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/if}
       {/if}
     {/if}
   </div>
@@ -5673,26 +6338,31 @@
     font-style: italic;
   }
 
-  .cluster-label {
+  .cluster-leaders {
     position: absolute;
-    transform: translate(-50%, -50%);
-    font-family: var(--font-display, 'Space Grotesk', sans-serif);
-    font-size: 14px;
-    font-weight: 600;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
-    white-space: nowrap;
-    text-shadow:
-      0 0 6px color-mix(in srgb, var(--color-bg, #0f0f10) 90%, transparent),
-      0 0 12px color-mix(in srgb, var(--color-bg, #0f0f10) 60%, transparent);
-    opacity: 0.85;
-    transition:
-      left 60ms linear,
-      top 60ms linear;
-    z-index: 5;
+    z-index: 4;
   }
 
-  .cluster-label-muted {
-    opacity: 0.12;
+  .cluster-leaders line {
+    stroke: var(--color-text-dim, #71717a);
+    stroke-width: 1;
+    opacity: 0.45;
+  }
+
+  .cluster-connection-count {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 1px 4px;
+    background: var(--color-surface, #161617);
+    color: var(--color-text-dim, #71717a);
+    border-radius: 4px;
+    font-size: 10px;
+    z-index: 5;
+    cursor: help;
   }
 
   .graph-empty {
@@ -6024,6 +6694,17 @@
     font-size: var(--text-xs, 0.625rem);
     cursor: pointer;
     transition: border-color var(--transition-fast, 150ms ease);
+  }
+
+  .topic-layout-in-groups {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+  }
+
+  .graph-view-mode-trigger:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
   }
 
   .graph-view-mode-trigger:hover,

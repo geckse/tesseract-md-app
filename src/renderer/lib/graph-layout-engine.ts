@@ -11,10 +11,12 @@ import {
 } from 'd3-force-3d'
 import {
   resolveGraphLayoutSettings,
+  type GraphLayoutGroupAnchor,
   type GraphLayoutLinkInput,
   type GraphLayoutNodeInput,
   type GraphLayoutSettings
 } from './graph-layout-protocol'
+import { GraphClusterForce } from './graph-cluster-force'
 
 interface LayoutNode extends SimulationNodeDatum3D {
   id: string
@@ -35,6 +37,7 @@ export interface GraphLayoutEngineInput {
   links: readonly GraphLayoutLinkInput[]
   settings?: Partial<GraphLayoutSettings>
   initialPositions?: Float32Array
+  groupAnchors?: GraphLayoutGroupAnchor[]
 }
 
 function optionalFinite(value: number | undefined, name: string): number | undefined {
@@ -138,6 +141,8 @@ export class GraphLayoutEngine {
   private nodes: LayoutNode[] = []
   private nodesById = new Map<string, LayoutNode>()
   private simulation: Simulation3D<LayoutNode>
+  private groupForce: GraphClusterForce | null = null
+  private groupAnchors: GraphLayoutGroupAnchor[] = []
 
   constructor(input: GraphLayoutEngineInput) {
     this.settings = resolveGraphLayoutSettings(input.settings)
@@ -153,6 +158,7 @@ export class GraphLayoutEngine {
       this.linkTargetIndices[index] = nodeIndices.get(this.linkInputs[index].target) ?? -1
     }
     this.simulation = this.buildSimulation(input.initialPositions)
+    this.setGroupAnchors(input.groupAnchors ?? [])
   }
 
   get alpha(): number {
@@ -172,7 +178,10 @@ export class GraphLayoutEngine {
     if (!Number.isInteger(iterations) || iterations < 1) {
       throw new Error('Graph layout tick iterations must be a positive integer')
     }
-    this.simulation.tick(iterations)
+    for (let iteration = 0; iteration < iterations; iteration++) {
+      this.simulation.tick()
+      this.groupForce?.constrainAnchors()
+    }
   }
 
   positions(): Float32Array {
@@ -207,8 +216,15 @@ export class GraphLayoutEngine {
       throw new Error('Graph layout reset positions must contain one x/y/z triple per node')
     }
     this.simulation.stop()
+    this.groupForce?.dispose()
     this.simulation = this.buildSimulation(positions)
+    this.groupForce?.setAnchors(this.groupAnchors)
     return this.positions()
+  }
+
+  setGroupAnchors(anchors: readonly GraphLayoutGroupAnchor[]): void {
+    this.groupForce?.setAnchors(anchors)
+    this.groupAnchors = anchors.map((anchor) => ({ ...anchor }))
   }
 
   reheat(alpha = this.settings.alpha): void {
@@ -255,6 +271,7 @@ export class GraphLayoutEngine {
 
   dispose(): void {
     this.simulation.stop()
+    this.groupForce?.dispose()
   }
 
   private validateInputs(initialPositions?: Float32Array): void {
@@ -349,7 +366,17 @@ export class GraphLayoutEngine {
         forceCenter<LayoutNode>(0, 0, 0).strength(this.settings.centerStrength)
       )
     }
-    if (this.settings.clusterStrength > 0) {
+    this.groupForce = null
+    if (this.settings.clusterSpacing > 0) {
+      this.groupForce = new GraphClusterForce(
+        this.nodes,
+        this.linkInputs,
+        this.settings.clusterSpacing
+      )
+      simulation.force('cluster', (alpha) =>
+        this.groupForce?.apply(alpha, this.settings.clusterStrength)
+      )
+    } else if (this.settings.clusterStrength > 0) {
       simulation.force('cluster', createClusterForce(this.settings.clusterStrength))
     }
     return simulation

@@ -19,6 +19,13 @@ export interface GraphLayoutLinkInput {
   strength?: number
 }
 
+export interface GraphLayoutGroupAnchor {
+  id: string | number
+  x: number
+  y: number
+  z: number
+}
+
 export interface GraphLayoutSettings {
   alpha: number
   alphaMin: number
@@ -37,6 +44,8 @@ export interface GraphLayoutSettings {
   collisionIterations: number
   centerStrength: number
   clusterStrength: number
+  /** Space between whole semantic groups; zero preserves the ungrouped/folder solver. */
+  clusterSpacing: number
   snapshotIntervalMs: number
   ticksPerSlice: number
   sliceBudgetMs: number
@@ -60,6 +69,7 @@ export const DEFAULT_GRAPH_LAYOUT_SETTINGS: Readonly<GraphLayoutSettings> = Obje
   collisionIterations: 1,
   centerStrength: 1,
   clusterStrength: 0,
+  clusterSpacing: 0,
   snapshotIntervalMs: 50,
   ticksPerSlice: 2,
   sliceBudgetMs: 8
@@ -74,6 +84,7 @@ export interface GraphLayoutInitializeCommand {
   settings?: Partial<GraphLayoutSettings>
   /** Packed x/y/z triples. NaN triples ask d3-force-3d to seed that node. */
   initialPositions?: Float32Array
+  groupAnchors?: GraphLayoutGroupAnchor[]
   autoStart?: boolean
 }
 
@@ -139,6 +150,13 @@ export interface GraphLayoutDisposeCommand {
   requestId: number
 }
 
+export interface GraphLayoutArrangeGroupsCommand {
+  type: 'arrange-groups'
+  requestId: number
+  anchors: GraphLayoutGroupAnchor[]
+  positions: Float32Array
+}
+
 export type GraphLayoutCommand =
   | GraphLayoutInitializeCommand
   | GraphLayoutStartCommand
@@ -150,6 +168,7 @@ export type GraphLayoutCommand =
   | GraphLayoutUnpinCommand
   | GraphLayoutSnapshotAckCommand
   | GraphLayoutDisposeCommand
+  | GraphLayoutArrangeGroupsCommand
 
 export type GraphLayoutWorkerState = 'uninitialized' | 'paused' | 'running' | 'settled'
 
@@ -189,10 +208,7 @@ export interface GraphLayoutErrorEvent {
 }
 
 export type GraphLayoutEvent =
-  | GraphLayoutReadyEvent
-  | GraphLayoutSnapshotEvent
-  | GraphLayoutStateEvent
-  | GraphLayoutErrorEvent
+  GraphLayoutReadyEvent | GraphLayoutSnapshotEvent | GraphLayoutStateEvent | GraphLayoutErrorEvent
 
 /** Merge and validate settings before they cross into the layout engine. */
 export function resolveGraphLayoutSettings(
@@ -247,6 +263,9 @@ export function resolveGraphLayoutSettings(
   }
   if (!Number.isFinite(resolved.clusterStrength) || resolved.clusterStrength < 0) {
     throw new Error('Graph layout clusterStrength must be a non-negative finite number')
+  }
+  if (!Number.isFinite(resolved.clusterSpacing) || resolved.clusterSpacing < 0) {
+    throw new Error('Graph layout clusterSpacing must be non-negative and finite')
   }
 
   resolved.linkIterations = Math.max(1, Math.floor(resolved.linkIterations))

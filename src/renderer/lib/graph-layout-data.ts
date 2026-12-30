@@ -55,7 +55,7 @@ export function graphTopologyRevision(
     const hash = topologyItemHash(
       node.id,
       graphGroupIdForMode(node, groupingMode) ?? '',
-      'kind' in node ? (node.kind ?? 'content') : 'content'
+      'kind' in node && typeof node.kind === 'string' ? node.kind : 'content'
     )
     nodeSum = (nodeSum + hash) >>> 0
     nodeMix = (nodeMix ^ Math.imul(hash ^ 0x9e3779b9, 0x85ebca6b)) >>> 0
@@ -212,6 +212,17 @@ export function buildGraphLayoutInputs(
     }
   })
   const settings = graphLayoutSettings(level)
+  if (groupingMode === 'cluster' || groupingMode === 'custom-cluster') {
+    settings.clusterSpacing = 55
+    settings.collisionStrength = 0.7
+    // Inter-group links belong to the group solver. Document springs stay local.
+    for (const link of links) {
+      const sourceGroup = groupsById.get(link.source)
+      const targetGroup = groupsById.get(link.target)
+      if (sourceGroup != null && targetGroup != null && sourceGroup !== targetGroup)
+        link.strength = 0
+    }
+  }
   if (groupingMode === 'folder') settings.clusterStrength = documentLevel ? 0.06 : 0.08
   settings.snapshotIntervalMs = graphLayoutSnapshotIntervalMs(nodes.length, links.length)
   return { nodes, links, settings }
