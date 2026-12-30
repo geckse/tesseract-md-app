@@ -63,6 +63,9 @@ vi.mock('@codemirror/view', () => {
 })
 
 vi.mock('@codemirror/state', () => ({
+  Transaction: {
+    addToHistory: { of: vi.fn(() => ({})) }
+  },
   EditorState: {
     create: vi.fn((config: any) => ({
       doc: {
@@ -121,7 +124,7 @@ vi.mock('../../src/renderer/lib/frontmatter-decoration', () => ({
 }))
 
 import { collections, activeCollectionId } from '../../src/renderer/stores/collections'
-import { isDirty, wordCount, countWords } from '../../src/renderer/stores/editor'
+import { isDirty, wordCount, countWords, requestSave } from '../../src/renderer/stores/editor'
 import { workspace } from '../../src/renderer/stores/workspace.svelte'
 import { assetTree, fileTree } from '../../src/renderer/stores/files'
 import { saveAsTabId } from '../../src/renderer/stores/save-as'
@@ -220,6 +223,25 @@ describe('Editor component', () => {
 
     expect(get(isDirty)).toBe(true)
     expect(get(wordCount)).toBe(42)
+  })
+
+  it('hides the stale Raw editor while its tab is reloading', async () => {
+    const tabId = openFileInWorkspace('test.md', 'old needle')
+    const tab = workspace.tabs[tabId]
+    if (tab?.kind !== 'document') throw new Error('Expected document tab')
+    tab.editorMode = 'editor'
+    const { container } = render(Editor, { props: { tabId } })
+    const instance = container.querySelector('.editor-instance') as HTMLElement
+    expect(instance.style.display).toBe('flex')
+
+    tab.content = null
+    tab.contentLoading = true
+    await vi.waitFor(() => expect(instance.style.display).toBe('none'))
+
+    tab.content = 'new needle'
+    tab.savedContent = tab.content
+    tab.contentLoading = false
+    await vi.waitFor(() => expect(instance.style.display).toBe('flex'))
   })
 
   it('sets wordCount when file content loads', async () => {
@@ -364,12 +386,54 @@ describe('Editor save functionality', () => {
     expect(window.api.writeFile).toBeDefined()
   })
 
-  it('save constructs correct full path from collection and file', async () => {
-    // Verify the path construction logic: `${collection.path}/${selectedFilePath}`
-    const collectionPath = '/projects/my-vault'
-    const filePath = 'docs/notes.md'
-    const expectedFullPath = `${collectionPath}/${filePath}`
+  it('keeps a dirty raw document recoverable until its disk write succeeds', async () => {
+    setActiveCollectionForTest({ id: '1', name: 'Test', path: '/projects/my-vault' })
+    const tabId = openFileInWorkspace('docs/notes.md', 'unsaved edit')
+    const tab = workspace.tabs[tabId]
+    if (tab?.kind !== 'document') throw new Error('Expected document tab')
+    tab.savedContent = 'old content'
+    tab.isDirty = true
 
-    expect(expectedFullPath).toBe('/projects/my-vault/docs/notes.md')
+    let finishWrite!: () => void
+    mockApi.writeFile.mockImplementation(
+      () => new Promise<void>((resolve) => (finishWrite = resolve))
+    )
+    render(Editor, { props: { tabId } })
+    await flushAsync()
+
+    requestSave()
+    await vi.waitFor(() =>
+      expect(mockApi.writeFile).toHaveBeenCalledWith(
+        '/projects/my-vault/docs/notes.md',
+        'unsaved edit'
+      )
+    )
+    expect(tab.isDirty).toBe(true)
+    expect(tab.savedContent).toBe('old content')
+
+    finishWrite()
+    await vi.waitFor(() => expect(tab.isDirty).toBe(false))
+    expect(tab.savedContent).toBe('unsaved edit')
+  })
+
+  it('keeps a raw document dirty when its disk write fails', async () => {
+    setActiveCollectionForTest({ id: '1', name: 'Test', path: '/projects/my-vault' })
+    const tabId = openFileInWorkspace('docs/notes.md', 'unsaved edit')
+    const tab = workspace.tabs[tabId]
+    if (tab?.kind !== 'document') throw new Error('Expected document tab')
+    tab.savedContent = 'old content'
+    tab.isDirty = true
+    mockApi.writeFile.mockRejectedValueOnce(new Error('disk full'))
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(Editor, { props: { tabId } })
+    await flushAsync()
+
+    requestSave()
+    await vi.waitFor(() => expect(mockApi.writeFile).toHaveBeenCalledOnce())
+    await flushAsync()
+
+    expect(tab.isDirty).toBe(true)
+    expect(tab.savedContent).toBe('old content')
+    errorSpy.mockRestore()
   })
 })

@@ -47,6 +47,7 @@ import { assetTree, fileTree } from '@renderer/stores/files'
 import { workspace } from '@renderer/stores/workspace.svelte'
 import { schema } from '@renderer/stores/schema'
 import { saveAsTabId } from '@renderer/stores/save-as'
+import { requestSave } from '@renderer/stores/editor'
 
 function openDocument(filePath: string, content: string): string {
   const tabId = workspace.openTab(filePath)
@@ -87,6 +88,49 @@ describe('WysiwygEditor clipboard images', () => {
     mockApi.readBinary.mockResolvedValue('AQIDBA==')
     mockApi.schema.mockResolvedValue({ fields: [], scopes: [] })
     mockApi.showMessage.mockResolvedValue(undefined)
+  })
+
+  it('keeps a dirty rich-text document recoverable until its disk write succeeds', async () => {
+    const tabId = openDocument('notes/test.md', 'unsaved edit')
+    const tab = workspace.tabs[tabId]
+    if (tab?.kind !== 'document') throw new Error('Expected document tab')
+    tab.savedContent = 'old content'
+    tab.isDirty = true
+    let finishWrite!: () => void
+    mockApi.writeFile.mockImplementation(
+      () => new Promise<void>((resolve) => (finishWrite = resolve))
+    )
+    render(WysiwygEditor, { props: { tabId } })
+    await flushAsync()
+
+    requestSave()
+    await vi.waitFor(() => expect(mockApi.writeFile).toHaveBeenCalledOnce())
+    expect(tab.isDirty).toBe(true)
+    expect(tab.savedContent).toBe('old content')
+
+    finishWrite()
+    await vi.waitFor(() => expect(tab.isDirty).toBe(false))
+    expect(tab.savedContent).toBe('unsaved edit')
+  })
+
+  it('keeps a rich-text document dirty when its disk write fails', async () => {
+    const tabId = openDocument('notes/test.md', 'unsaved edit')
+    const tab = workspace.tabs[tabId]
+    if (tab?.kind !== 'document') throw new Error('Expected document tab')
+    tab.savedContent = 'old content'
+    tab.isDirty = true
+    mockApi.writeFile.mockRejectedValueOnce(new Error('disk full'))
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(WysiwygEditor, { props: { tabId } })
+    await flushAsync()
+
+    requestSave()
+    await vi.waitFor(() => expect(mockApi.writeFile).toHaveBeenCalledOnce())
+    await flushAsync()
+
+    expect(tab.isDirty).toBe(true)
+    expect(tab.savedContent).toBe('old content')
+    errorSpy.mockRestore()
   })
 
   it('writes the pasted image before inserting it into the originating rich editor', async () => {

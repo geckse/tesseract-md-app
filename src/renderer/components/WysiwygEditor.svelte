@@ -159,7 +159,7 @@
   $effect(() => {
     if (saveCounter > 0 && saveCounter !== lastSaveCounter) {
       lastSaveCounter = saveCounter
-      handleSave()
+      void handleSave()
     }
   })
 
@@ -567,6 +567,10 @@
 
     // Content still loading — wait
     if (tab.contentLoading || tab.content === null) {
+      hideEntry(previousActiveTabId)
+      previousActiveTabId = null
+      currentFrontmatter = null
+      activeEditor = null
       return
     }
 
@@ -755,7 +759,7 @@
 
   // ── Save ──────────────────────────────────────────────────────────────
 
-  function handleSave(): boolean {
+  async function handleSave(): Promise<boolean> {
     if (!activeTabId) return true
     const entry = pool.get(activeTabId)
     if (!entry) return true
@@ -783,20 +787,19 @@
 
     const fullPath = `${currentActiveCollection.path}/${tab.filePath}`
 
-    entry.lastSavedContent = content
-    tab.content = content
-    tab.savedContent = content
-    isDirty.set(false)
-
     const savedPath = tab.filePath
-    window.api
-      .writeFile(fullPath, content)
-      .then(() => {
-        dismissConflict(savedPath)
-      })
-      .catch((err) => {
-        console.error('Save failed:', err)
-      })
+    try {
+      // Persist first. Marking the reactive tab clean before this await can
+      // synchronously re-run editor effects and abort the write entirely.
+      await window.api.writeFile(fullPath, content)
+      entry.lastSavedContent = content
+      tab.content = content
+      tab.savedContent = content
+      isDirty.set(false)
+      dismissConflict(savedPath)
+    } catch (err) {
+      console.error('Save failed:', err)
+    }
     return true
   }
 

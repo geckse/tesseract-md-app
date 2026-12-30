@@ -146,6 +146,14 @@
   function handleSaveAsSaved(_filePath: string) {
     syncFileStoresFromTab()
   }
+
+  function retryDocumentLoad() {
+    if (activeTab?.kind !== 'document') return
+    activeTab.contentError = null
+    activeTab.content = null
+    activeTab.contentLoading = false
+    syncFileStoresFromTab()
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -223,7 +231,14 @@
         </div>
       {/if}
     {:else if tabKind === 'document'}
-      {#if currentEditorMode === 'editor'}
+      {#if activeTab?.kind === 'document' && activeTab.contentError}
+        <div class="document-error" role="alert">
+          <span class="material-symbols-outlined">folder_off</span>
+          <p class="document-error-title">This document could not be loaded</p>
+          <p class="document-error-message">{activeTab.contentError}</p>
+          <button type="button" onclick={retryDocumentLoad}>Try Again</button>
+        </div>
+      {:else if currentEditorMode === 'editor'}
         <div class="content-region" role="main" aria-label="Raw editor">
           <Editor tabId={pane?.activeTabId ?? undefined} />
         </div>
@@ -312,6 +327,50 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
+  }
+
+  .document-error {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 32px;
+    text-align: center;
+    color: var(--color-text-dim, #71717a);
+    background: var(--color-bg, #0f0f10);
+  }
+
+  .document-error .material-symbols-outlined {
+    font-size: 40px;
+  }
+
+  .document-error-title,
+  .document-error-message {
+    margin: 0;
+  }
+
+  .document-error-title {
+    color: var(--color-text, #e4e4e7);
+    font-weight: 600;
+  }
+
+  .document-error-message {
+    max-width: 640px;
+    font-family: var(--font-mono, 'JetBrains Mono', monospace);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .document-error button {
+    margin-top: 8px;
+    padding: 7px 14px;
+    border: 1px solid var(--color-border, #3f3f46);
+    border-radius: 6px;
+    color: var(--color-text, #e4e4e7);
+    background: var(--color-surface, #18181b);
+    cursor: pointer;
   }
 
   /* ── Empty state ──────────────────────────────────────────────── */
