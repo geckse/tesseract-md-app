@@ -98,7 +98,9 @@ export function createWysiwygEditor(
         allowBase64: true
       }),
       MediaEmbedExtension,
-      TableKit,
+      TableKit.configure({
+        table: { renderWrapper: true }
+      }),
       TableUIExtension,
       EditorContextMenuExtension,
       MermaidBlockExtension,

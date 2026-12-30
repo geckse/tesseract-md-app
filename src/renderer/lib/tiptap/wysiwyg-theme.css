@@ -332,11 +332,20 @@
 /*  Tables                                                                    */
 /* -------------------------------------------------------------------------- */
 
+.ProseMirror .tableWrapper {
+  width: 100%;
+  max-width: 100%;
+  margin: 1rem 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--overlay-active, rgba(255, 255, 255, 0.1)) transparent;
+}
+
 .ProseMirror table {
   border-collapse: separate;
   border-spacing: 0;
   width: 100%;
-  margin: 1rem 0;
+  margin: 0;
   font-size: 14px;
   border-radius: 8px;
   border: 1px solid var(--overlay-active, rgba(255, 255, 255, 0.15));

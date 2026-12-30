@@ -46,6 +46,54 @@ test('opens, edits, and saves a Markdown file outside every collection', async (
   }
 })
 
+test('keeps a very wide Markdown table scrollable inside the editor', async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'tesseract wide table '))
+  const markdownPath = join(tempRoot, 'wide table.md')
+  const columns = Array.from({ length: 48 }, (_, index) => `Column ${index + 1}`)
+  const separator = columns.map(() => '---')
+  const values = columns.map((_, index) => `Value ${index + 1}`)
+  await writeFile(
+    markdownPath,
+    `# Wide table\n\n| ${columns.join(' | ')} |\n| ${separator.join(' | ')} |\n| ${values.join(' | ')} |\n`,
+    'utf-8'
+  )
+
+  const electronApp = await electron.launch({
+    args: [appPath, markdownPath],
+    env: { ...process.env, TESSERACT_E2E_AUTO_CREATE_EXAMPLE: '0' }
+  })
+  try {
+    const window = await electronApp.firstWindow()
+    await window.waitForLoadState('domcontentloaded')
+
+    const wrapper = window.locator('.ProseMirror > .tableWrapper')
+    await expect(wrapper).toBeVisible()
+    await expect(wrapper).toHaveCSS('overflow-x', 'auto')
+
+    const metrics = await wrapper.evaluate((node) => {
+      const tableScroller = node as HTMLElement
+      const editor = tableScroller.closest('.wysiwyg-instance') as HTMLElement
+      return {
+        clientWidth: tableScroller.clientWidth,
+        scrollWidth: tableScroller.scrollWidth,
+        editorClientWidth: editor.clientWidth,
+        editorScrollWidth: editor.scrollWidth
+      }
+    })
+    expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth)
+    expect(metrics.editorScrollWidth).toBeLessThanOrEqual(metrics.editorClientWidth + 1)
+
+    await wrapper.evaluate((node) => {
+      const tableScroller = node as HTMLElement
+      tableScroller.scrollLeft = tableScroller.scrollWidth
+    })
+    expect(await wrapper.evaluate((node) => (node as HTMLElement).scrollLeft)).toBeGreaterThan(0)
+  } finally {
+    await closeElectronApp(electronApp)
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
 test('keeps normal collection context when the opened Markdown file is registered', async () => {
   const tempRoot = await mkdtemp(join(tmpdir(), 'tesseract collection open '))
   const profilePath = join(tempRoot, 'profile')
