@@ -78,6 +78,7 @@ describe('native menu window routing', () => {
     const windowManager = {
       isPopup: (webContentsId: number) => webContentsId === 22,
       isStandalone: () => false,
+      getPopupKind: (webContentsId: number) => (webContentsId === 22 ? 'graph' : undefined),
       getPrimaryWindowId: () => 101,
       getWindow: (windowId: number) => (windowId === 101 ? primary : undefined),
       getWindowCollectionId: () => 'col-1',
@@ -123,6 +124,49 @@ describe('native menu window routing', () => {
     clearWindowMenuContext(22)
   })
 
+  it('routes document shortcuts to a focused document popup', () => {
+    const primary = windowStub(11)
+    const popup = windowStub(22)
+    const windowManager = {
+      isPopup: (webContentsId: number) => webContentsId === 22,
+      isStandalone: () => false,
+      getPopupKind: (webContentsId: number) =>
+        webContentsId === 22 ? ('document' as const) : undefined,
+      getPrimaryWindowId: () => 101,
+      getWindow: (windowId: number) => (windowId === 101 ? primary : undefined),
+      getWindowCollectionId: () => 'col-1',
+      getAllWindows: () => [primary, popup],
+      createWindow: vi.fn(),
+      broadcastToAll: vi.fn()
+    }
+
+    mocks.focusedWindow = popup
+    buildAppMenu(windowManager as never)
+    const actions = mocks.buildTemplate.mock.calls.at(-1)?.[1] as {
+      sendCommand: (id: string) => void
+    }
+
+    for (const id of [
+      'edit.find',
+      'file.save',
+      'view.toggle-editor-mode',
+      'format.bold',
+      'structure.toc'
+    ]) {
+      actions.sendCommand(id)
+      expect(popup.webContents.send).toHaveBeenCalledWith('menu:command', {
+        id,
+        payload: undefined
+      })
+    }
+
+    actions.sendCommand('graph.open')
+    expect(primary.webContents.send).toHaveBeenCalledWith('menu:command', {
+      id: 'graph.open',
+      payload: undefined
+    })
+  })
+
   it('routes only document-safe commands to a focused standalone editor', () => {
     const primary = windowStub(11)
     const standalone = windowStub(33)
@@ -146,6 +190,7 @@ describe('native menu window routing', () => {
     }
 
     for (const id of [
+      'edit.find',
       'file.save',
       'file.reveal-current',
       'view.toggle-editor-mode',
@@ -164,6 +209,7 @@ describe('native menu window routing', () => {
     actions.openRecent({ collectionId: 'col-1', filePath: 'notes/recent.md' })
 
     for (const id of [
+      'edit.find',
       'file.save',
       'file.reveal-current',
       'view.toggle-editor-mode',
@@ -178,7 +224,7 @@ describe('native menu window routing', () => {
         payload: undefined
       })
     }
-    expect(standalone.webContents.send).toHaveBeenCalledTimes(8)
+    expect(standalone.webContents.send).toHaveBeenCalledTimes(9)
 
     for (const id of ['file.save-copy', 'edit.search', 'file.new-note', 'graph.open']) {
       expect(primary.webContents.send).toHaveBeenCalledWith('menu:command', {

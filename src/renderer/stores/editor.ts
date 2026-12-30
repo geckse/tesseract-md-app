@@ -166,10 +166,11 @@ export const saveRequested = writable<number>(0)
 /** Monotonic counter — increment to request a discard from the Editor. */
 export const discardRequested = writable<number>(0)
 
-// ─── Editor command signal (native menu Format/Structure items) ──────────
+// ─── Editor command signal (native menu editor actions) ─────────────────
 
-/** Formatting/structure commands dispatchable into the focused editor. */
+/** Editor-local commands dispatchable into the focused editor. */
 export type EditorCommandId =
+  | 'edit.find'
   | 'format.bold'
   | 'format.italic'
   | 'format.strike'
@@ -208,7 +209,7 @@ export const editorCommand = writable<EditorCommandSignal | null>(null)
 
 let commandNonce = 0
 
-/** Dispatch a formatting/structure command to the focused editor. */
+/** Dispatch an editor-local command to the focused editor. */
 export function dispatchEditorCommand(id: EditorCommandId, payload?: unknown): void {
   editorCommand.set({ id, payload, nonce: ++commandNonce })
 }

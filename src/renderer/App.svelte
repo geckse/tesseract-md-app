@@ -36,12 +36,18 @@
     editorMode,
     toggleEditorMode,
     requestSave,
+    dispatchEditorCommand,
     resetEditorState
   } from './stores/editor'
   import { loadFavorites } from './stores/favorites'
   import { markImageChanged, requestImageSave } from './stores/image-editor'
   import { openQuickOpen } from './stores/quickopen'
-  import { shortcutManager, isEditableTarget } from './lib/shortcuts'
+  import {
+    shortcutManager,
+    isEditableTarget,
+    isDocumentFindBlockedTarget,
+    isExactPlatformShortcut
+  } from './lib/shortcuts'
   import { tableStore } from './stores/table.svelte'
   import { clearSchema } from './stores/schema'
   import { openNewNotePopup } from './lib/new-note'
@@ -360,6 +366,29 @@
         }
       }),
 
+      // Cmd+F / Ctrl+F: Find inside the focused document or graph.
+      shortcutManager.register({
+        key: 'f',
+        meta: true,
+        shift: false,
+        alt: false,
+        preventDefault: false,
+        handler: (event) => {
+          if (event.defaultPrevented || !isExactPlatformShortcut(event, 'f')) return
+          if (get(settingsOpen) || isDocumentFindBlockedTarget(event.target)) {
+            // Suppress the native menu accelerator while an overlay/input owns focus.
+            event.preventDefault()
+            event.stopPropagation()
+            return
+          }
+          const focused = workspace.focusedTab
+          if (focused?.kind === 'document') {
+            event.preventDefault()
+            dispatchEditorCommand('edit.find')
+          }
+        }
+      }),
+
       // Cmd+Shift+B / Ctrl+Shift+B: Toggle properties panel
       shortcutManager.register({
         key: 'b',
@@ -383,6 +412,8 @@
       shortcutManager.register({
         key: 'g',
         meta: true,
+        shift: false,
+        alt: false,
         handler: () => {
           openGraphView()
           syncFileStoresFromTab()
@@ -540,17 +571,20 @@
       shortcutManager.register({
         key: 's',
         meta: true,
-        handler: () => {
+        preventDefault: false,
+        handler: (event) => {
           const focused = workspace.focusedTab
           if (focused?.kind === 'asset' && focused.mimeCategory === 'image') {
+            event.preventDefault()
             requestImageSave(focused.id)
             return
           }
           const mode = get(editorMode)
-          if (mode === 'wysiwyg') {
-            requestSave()
-          }
-          // In editor mode, CodeMirror's own keymap handles Cmd+S
+          // CodeMirror handles this first while its content has focus. Its
+          // search panel does not, so fall back to the shared save signal.
+          if (mode === 'editor' && event.defaultPrevented) return
+          event.preventDefault()
+          requestSave()
         }
       }),
 
@@ -620,32 +654,26 @@
       shortcutManager.register({
         key: 'Tab',
         shift: false,
+        preventDefault: false,
         handler: (event) => {
-          // Only handle Tab if we're not in an input/textarea
-          const target = event.target as HTMLElement
-          if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
-            return
-          }
+          if (event.defaultPrevented || isEditableTarget(event.target)) return
 
+          event.preventDefault()
           cycleFocus(false)
-        },
-        preventDefault: true
+        }
       }),
 
       // Shift+Tab: Cycle focus backward through regions
       shortcutManager.register({
         key: 'Tab',
         shift: true,
+        preventDefault: false,
         handler: (event) => {
-          // Only handle Shift+Tab if we're not in an input/textarea
-          const target = event.target as HTMLElement
-          if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
-            return
-          }
+          if (event.defaultPrevented || isEditableTarget(event.target)) return
 
+          event.preventDefault()
           cycleFocus(true)
-        },
-        preventDefault: true
+        }
       }),
 
       // Cmd+` / Ctrl+`: Toggle the bottom panel

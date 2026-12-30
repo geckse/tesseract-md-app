@@ -3,7 +3,9 @@ import {
   shortcutManager,
   detectPlatform,
   getShortcutDisplay,
-  isEditableTarget
+  isDocumentFindBlockedTarget,
+  isEditableTarget,
+  isExactPlatformShortcut
 } from '@renderer/lib/shortcuts'
 import type { Shortcut } from '@renderer/lib/shortcuts'
 
@@ -41,6 +43,84 @@ describe('isEditableTarget', () => {
     expect(isEditableTarget(elementFor('<div><button>x</button></div>', 'button'))).toBe(false)
     expect(isEditableTarget(elementFor('<div>x</div>', 'div'))).toBe(false)
     expect(isEditableTarget(null)).toBe(false)
+  })
+})
+
+describe('isDocumentFindBlockedTarget', () => {
+  function elementFor(html: string, selector: string): Element {
+    const host = document.createElement('div')
+    host.innerHTML = html
+    document.body.appendChild(host)
+    return host.querySelector(selector)!
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('blocks auxiliary form fields and anything inside a dialog', () => {
+    expect(isDocumentFindBlockedTarget(elementFor('<input />', 'input'))).toBe(true)
+    expect(
+      isDocumentFindBlockedTarget(
+        elementFor('<div role="dialog"><button>Confirm</button></div>', 'button')
+      )
+    ).toBe(true)
+    expect(
+      isDocumentFindBlockedTarget(
+        elementFor('<div aria-modal="true"><button>Confirm</button></div>', 'button')
+      )
+    ).toBe(true)
+  })
+
+  it('allows editor surfaces and their own find panels', () => {
+    expect(
+      isDocumentFindBlockedTarget(
+        elementFor('<div class="ProseMirror" contenteditable="true"><p>x</p></div>', 'p')
+      )
+    ).toBe(false)
+    expect(
+      isDocumentFindBlockedTarget(
+        elementFor('<div class="cm-editor"><div class="cm-content">x</div></div>', '.cm-content')
+      )
+    ).toBe(false)
+    expect(
+      isDocumentFindBlockedTarget(
+        elementFor('<div class="find-bar"><input /></div>', '.find-bar input')
+      )
+    ).toBe(false)
+    expect(
+      isDocumentFindBlockedTarget(
+        elementFor('<div class="cm-search"><input /></div>', '.cm-search input')
+      )
+    ).toBe(false)
+  })
+})
+
+describe('isExactPlatformShortcut', () => {
+  it('uses Command exclusively on macOS', () => {
+    expect(
+      isExactPlatformShortcut(new KeyboardEvent('keydown', { key: 'f', metaKey: true }), 'f', 'mac')
+    ).toBe(true)
+    expect(
+      isExactPlatformShortcut(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }), 'f', 'mac')
+    ).toBe(false)
+  })
+
+  it('uses Control elsewhere and rejects extra modifiers', () => {
+    expect(
+      isExactPlatformShortcut(
+        new KeyboardEvent('keydown', { key: 'F', ctrlKey: true }),
+        'f',
+        'windows'
+      )
+    ).toBe(true)
+    expect(
+      isExactPlatformShortcut(
+        new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, shiftKey: true }),
+        'f',
+        'windows'
+      )
+    ).toBe(false)
   })
 })
 

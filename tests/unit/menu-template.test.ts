@@ -138,6 +138,7 @@ describe('buildTemplate', () => {
       'file.save',
       'file.close-tab',
       'file.reopen-tab',
+      'edit.find',
       'edit.search',
       'format.bold',
       'format.italic',
@@ -145,7 +146,6 @@ describe('buildTemplate', () => {
       'view.toggle-bottom-panel',
       'view.toggle-editor-mode',
       'graph.open',
-      'graph.search',
       'view.next-tab',
       'view.previous-tab',
       'view.split-editor'
@@ -228,6 +228,11 @@ describe('buildTemplate', () => {
     it('keeps graph entry points available while view-local actions wait for a ready graph', () => {
       const template = buildTemplate(makeState(), actions)
 
+      expect(findById(template, 'edit.find')).toMatchObject({
+        label: 'Find in Document…',
+        enabled: true,
+        accelerator: 'CmdOrCtrl+F'
+      })
       expect(findById(template, 'graph.open')!.enabled).toBe(true)
       expect(findById(template, 'graph.open-popup')!.enabled).toBe(true)
       expect(findById(template, 'view.toggle-graph')).toBeNull()
@@ -282,6 +287,12 @@ describe('buildTemplate', () => {
         expect(findById(template, id)!.enabled, id).toBe(true)
       }
 
+      expect(findById(template, 'edit.find')).toMatchObject({
+        label: 'Find in Graph…',
+        enabled: true,
+        accelerator: 'CmdOrCtrl+F'
+      })
+      expect(findById(template, 'graph.search')!.accelerator).toBeUndefined()
       expect(findById(template, 'graph.color.custom-cluster')!.checked).toBe(true)
       expect(findById(template, 'graph.level.chunk')!.checked).toBe(true)
       expect(findById(template, 'graph.toggle-labels')!.checked).toBe(false)
@@ -375,6 +386,9 @@ describe('buildTemplate', () => {
       const click = (id: string): void => {
         findById(template, id)!.click!(undefined as never, undefined as never, undefined as never)
       }
+
+      click('edit.find')
+      expect(actions.sendCommand).toHaveBeenCalledWith('graph.search', undefined)
 
       for (const id of [
         'graph.open',

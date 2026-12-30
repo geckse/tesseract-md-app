@@ -70,6 +70,7 @@ import { exportActiveDocument, type ExportFormat } from './export'
 import { requestConfirmation } from '../stores/confirmation'
 
 const EDITOR_COMMAND_IDS: ReadonlySet<string> = new Set<EditorCommandId>([
+  'edit.find',
   'format.bold',
   'format.italic',
   'format.strike',
@@ -291,7 +292,7 @@ export const menuCommandHandlers: Record<string, (payload?: unknown) => void> = 
 
 /** Handle a `menu:command` message from the main process. */
 export function handleMenuCommand(command: MenuCommand): void {
-  // Formatting/structure commands funnel into the focused editor.
+  // Editor-local commands funnel into the focused editor.
   if (EDITOR_COMMAND_IDS.has(command.id)) {
     // Suppress while the settings modal is open (typing surface is hidden)
     // and when no document tab has focus.

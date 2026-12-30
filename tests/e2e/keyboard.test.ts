@@ -132,6 +132,31 @@ test.describe('Keyboard navigation', () => {
     await closeElectronApp(electronApp)
   })
 
+  test('document find opens outside the editor and Raw search keeps native Tab order', async () => {
+    const { electronApp, window } = await launch()
+    await openExampleFile(window)
+
+    await window.locator('#main-content').focus()
+    await window.keyboard.press(`${modifier}+f`)
+    const wysiwygFind = window.getByRole('textbox', { name: 'Find in document' })
+    await expect(wysiwygFind).toBeFocused()
+    await window.keyboard.press('Escape')
+    await expect(wysiwygFind).toHaveCount(0)
+
+    await window.keyboard.press(`${modifier}+e`)
+    const source = window.locator('.cm-content')
+    await expect(source).toBeVisible()
+    await source.click()
+    await window.keyboard.press(`${modifier}+f`)
+
+    const rawFind = window.locator('.cm-search input[name="search"]')
+    await expect(rawFind).toBeFocused()
+    await window.keyboard.press('Tab')
+    await expect(window.locator('.cm-search button[name="next"]')).toBeFocused()
+
+    await closeElectronApp(electronApp)
+  })
+
   test('Cmd/Ctrl+E changes editor mode without inventing unsaved changes', async () => {
     const { electronApp, window } = await launch()
     await openExampleFile(window)

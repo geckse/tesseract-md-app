@@ -74,6 +74,7 @@
   } from '../types/cli'
   import { selectedFilePath } from '../stores/files'
   import { openResolvedPathOtherPane } from '../lib/link-navigation'
+  import { isExactPlatformShortcut } from '../lib/shortcuts'
   import { activeCollection, activeCollectionId } from '../stores/collections'
   import { get } from 'svelte/store'
   import { workspace } from '../stores/workspace.svelte'
@@ -4547,7 +4548,7 @@
   function handleKeyDown(e: KeyboardEvent) {
     if (topicTreeActive) return
     // Cmd/Ctrl+F: toggle graph search overlay
-    if ((e.metaKey || e.ctrlKey) && e.key === 'f') {
+    if (!e.defaultPrevented && isExactPlatformShortcut(e, 'f')) {
       e.preventDefault()
       if (graphSearchVisible) {
         clearGraphSearch()

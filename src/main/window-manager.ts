@@ -129,6 +129,9 @@ export class WindowManager {
   /** Set of webContents.id values that are popup windows. */
   private popups: Set<number> = new Set()
 
+  /** Content kind hosted by each lightweight popup window. */
+  private popupKinds: Map<number, PopupWindowOptions['kind']> = new Map()
+
   /** Exact canonical Markdown path granted to each standalone renderer. */
   private standaloneFiles: Map<number, string> = new Map()
 
@@ -461,6 +464,7 @@ export class WindowManager {
     const id = win.webContents.id
     this.windows.set(id, win)
     this.popups.add(id)
+    this.popupKinds.set(id, options.kind)
     if (options.collectionId !== undefined) {
       this.windowCollections.set(id, options.collectionId)
     }
@@ -471,6 +475,7 @@ export class WindowManager {
     win.on('closed', () => {
       this.windows.delete(id)
       this.popups.delete(id)
+      this.popupKinds.delete(id)
       this.standaloneFiles.delete(id)
       this.externalFiles.delete(id)
       this.forceClose.delete(id)
@@ -705,6 +710,11 @@ export class WindowManager {
     return this.popups.has(id)
   }
 
+  /** Return the content kind for a lightweight popup, if the id belongs to one. */
+  getPopupKind(id: number): PopupWindowOptions['kind'] | undefined {
+    return this.popupKinds.get(id)
+  }
+
   /** Record the collection selected in one full application window. */
   setWindowCollectionId(webContentsId: number, collectionId: string | null): void {
     if (!this.windows.has(webContentsId)) return
@@ -734,6 +744,7 @@ export class WindowManager {
     if (win) {
       this.windows.delete(id)
       this.popups.delete(id)
+      this.popupKinds.delete(id)
       this.standaloneFiles.delete(id)
       this.externalFiles.delete(id)
       this.loadedMainWindows.delete(id)
@@ -764,6 +775,7 @@ export class WindowManager {
     for (const id of stale) {
       this.windows.delete(id)
       this.popups.delete(id)
+      this.popupKinds.delete(id)
       this.standaloneFiles.delete(id)
       this.externalFiles.delete(id)
       this.loadedMainWindows.delete(id)
@@ -802,6 +814,7 @@ export class WindowManager {
     for (const id of stale) {
       this.windows.delete(id)
       this.popups.delete(id)
+      this.popupKinds.delete(id)
       this.standaloneFiles.delete(id)
       this.externalFiles.delete(id)
       this.loadedMainWindows.delete(id)
@@ -841,6 +854,7 @@ export class WindowManager {
     if (!win || win.isDestroyed()) {
       this.windows.delete(id)
       this.popups.delete(id)
+      this.popupKinds.delete(id)
       this.standaloneFiles.delete(id)
       this.externalFiles.delete(id)
       this.loadedMainWindows.delete(id)

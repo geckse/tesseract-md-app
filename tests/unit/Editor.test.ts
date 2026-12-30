@@ -107,8 +107,14 @@ vi.mock('@codemirror/commands', () => ({
 }))
 
 vi.mock('@codemirror/search', () => ({
+  openSearchPanel: vi.fn(),
   search: vi.fn(() => []),
-  searchKeymap: []
+  searchKeymap: [
+    { key: 'Mod-f', run: vi.fn() },
+    { key: 'F3', run: vi.fn() },
+    { key: 'Mod-g', run: vi.fn() },
+    { key: 'Mod-Alt-g', run: vi.fn() }
+  ]
 }))
 
 vi.mock('../../src/renderer/lib/editor-theme', () => ({
@@ -128,6 +134,8 @@ import { isDirty, wordCount, countWords, requestSave } from '../../src/renderer/
 import { workspace } from '../../src/renderer/stores/workspace.svelte'
 import { assetTree, fileTree } from '../../src/renderer/stores/files'
 import { saveAsTabId } from '../../src/renderer/stores/save-as'
+import { openSearchPanel } from '@codemirror/search'
+import { keymap } from '@codemirror/view'
 import { get } from 'svelte/store'
 import Editor from '@renderer/components/Editor.svelte'
 
@@ -324,6 +332,32 @@ describe('Editor component', () => {
 
     expect(handled).toBe(false)
     expect(mockApi.createBinary).not.toHaveBeenCalled()
+  })
+
+  it('opens the CodeMirror find and replace panel from the editor command', async () => {
+    const tabId = openFileInWorkspace('test.md', 'needle needle')
+    const tab = workspace.tabs[tabId]
+    if (tab?.kind !== 'document') throw new Error('Expected document tab')
+    tab.editorMode = 'editor'
+    render(Editor, { props: { tabId } })
+
+    await flushAsync()
+    const { dispatchEditorCommand } = await import('../../src/renderer/stores/editor')
+    dispatchEditorCommand('edit.find')
+
+    await vi.waitFor(() =>
+      expect(openSearchPanel).toHaveBeenCalledWith(codeMirrorHarness.views.at(-1))
+    )
+
+    const configuredKeys = vi
+      .mocked(keymap.of)
+      .mock.calls.flatMap(([bindings]) =>
+        (bindings as Array<{ key?: string }>).map((binding) => binding.key)
+      )
+    expect(configuredKeys).toContain('Mod-f')
+    expect(configuredKeys).toContain('F3')
+    expect(configuredKeys).not.toContain('Mod-g')
+    expect(configuredKeys).not.toContain('Mod-Alt-g')
   })
 
   it('defers an untitled image paste until Save As succeeds', async () => {

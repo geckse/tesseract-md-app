@@ -19,6 +19,7 @@ import { TableUIExtension } from './table-ui-extension'
 import { ImageResolverExtension } from './image-resolver-extension'
 import { MediaEmbedExtension } from './media-embed-extension'
 import { EditorContextMenuExtension } from './editor-context-menu-extension'
+import { DocumentSearchExtension } from './document-search-extension'
 
 const lowlight = createLowlight(commonGrammars)
 
@@ -103,6 +104,7 @@ export function createWysiwygEditor(
       }),
       TableUIExtension,
       EditorContextMenuExtension,
+      DocumentSearchExtension,
       MermaidBlockExtension,
       CodeBlockLowlight.configure({ lowlight }),
       TaskList,

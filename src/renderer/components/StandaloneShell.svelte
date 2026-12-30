@@ -4,11 +4,21 @@
   import WysiwygEditor from './WysiwygEditor.svelte'
   import { workspace, type DocumentTab } from '../stores/workspace.svelte'
   import { syncFileStoresFromTab } from '../stores/files'
-  import { syncEditorStoresFromTab, wordCount, tokenCount, type EditorMode } from '../stores/editor'
+  import {
+    dispatchEditorCommand,
+    syncEditorStoresFromTab,
+    wordCount,
+    tokenCount,
+    type EditorMode
+  } from '../stores/editor'
   import { getEditorSnapshots, markEditorSaved } from '../stores/computed-editor-flush'
   import { requestConfirmation } from '../stores/confirmation'
   import { handleMenuCommand } from '../lib/menu-commands'
-  import { getShortcutDisplay } from '../lib/shortcuts'
+  import {
+    getShortcutDisplay,
+    isDocumentFindBlockedTarget,
+    isExactPlatformShortcut
+  } from '../lib/shortcuts'
   import { loadEditorFontSize, editorFontSize } from '../stores/ui'
   import { loadAccentColors, primaryVariants } from '../stores/accent-color'
   import { applyAccentColor } from '../lib/apply-accent-color'
@@ -242,10 +252,14 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
-    const platformModifier = navigator.platform.toLowerCase().includes('mac')
-      ? event.metaKey
-      : event.ctrlKey
-    if (!platformModifier || event.key.toLowerCase() !== 's') return
+    if (isExactPlatformShortcut(event, 'f')) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (isDocumentFindBlockedTarget(event.target)) return
+      dispatchEditorCommand('edit.find')
+      return
+    }
+    if (!isExactPlatformShortcut(event, 's')) return
     event.preventDefault()
     event.stopImmediatePropagation()
     void saveDocument()

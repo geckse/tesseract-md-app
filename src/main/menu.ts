@@ -56,8 +56,28 @@ const popupGraphCommandIds = new Set([
   'graph.screenshot-transparent'
 ])
 
+/** Document commands that are safe and meaningful inside a focused document popup. */
+const popupDocumentCommandIds = new Set([
+  'edit.find',
+  'file.save',
+  'file.reveal-current',
+  'view.toggle-editor-mode',
+  'view.zoom-in',
+  'view.zoom-out',
+  'view.zoom-reset'
+])
+
+function isPopupDocumentCommand(commandId: string): boolean {
+  return (
+    popupDocumentCommandIds.has(commandId) ||
+    commandId.startsWith('format.') ||
+    commandId.startsWith('structure.')
+  )
+}
+
 /** Exact document commands supported by the collection-free editor shell. */
 const standaloneDocumentCommandIds = new Set([
+  'edit.find',
   'file.save',
   'file.reveal-current',
   'view.toggle-editor-mode',
@@ -84,6 +104,12 @@ function resolveMenuTarget(commandId?: string): BrowserWindow | undefined {
     if (windowManagerRef.isStandalone(focusedId)) {
       if (commandId && isStandaloneDocumentCommand(commandId)) return focused
     } else if (!windowManagerRef.isPopup(focusedId)) {
+      return focused
+    } else if (
+      commandId &&
+      windowManagerRef.getPopupKind(focusedId) === 'document' &&
+      isPopupDocumentCommand(commandId)
+    ) {
       return focused
     } else if (
       commandId &&

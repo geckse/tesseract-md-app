@@ -94,6 +94,89 @@ test('keeps a very wide Markdown table scrollable inside the editor', async () =
   }
 })
 
+test('finds, navigates, and replaces document matches in both editor modes', async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'tesseract document find '))
+  const markdownPath = join(tempRoot, 'find matches.md')
+  await writeFile(
+    markdownPath,
+    '# Document find\n\nA needle, another needle, and the last needle.\n',
+    'utf-8'
+  )
+
+  const electronApp = await electron.launch({
+    args: [appPath, markdownPath],
+    env: { ...process.env, TESSERACT_E2E_AUTO_CREATE_EXAMPLE: '0' }
+  })
+  try {
+    const window = await electronApp.firstWindow()
+    const pageErrors: string[] = []
+    window.on('pageerror', (error) => pageErrors.push(error.message))
+    await window.waitForLoadState('domcontentloaded')
+
+    await expect(window.getByRole('heading', { name: 'Document find' })).toBeVisible()
+    const proseMirror = window.locator('.ProseMirror')
+    await expect(proseMirror).toBeVisible()
+    await proseMirror.click()
+    await window.keyboard.press(`${modifier}+f`)
+
+    const findInput = window.getByRole('textbox', { name: 'Find in document' })
+    await expect(findInput).toBeFocused()
+    await findInput.pressSequentially('needle')
+    await expect(findInput).toHaveValue('needle')
+    expect(pageErrors).toEqual([])
+    await expect(window.locator('.result-count')).toHaveText('1 of 3')
+    await expect(window.locator('.document-search-match')).toHaveCount(3)
+    await expect(window.getByText('1 of 3', { exact: true })).toBeVisible()
+
+    await window.getByRole('button', { name: 'Next match' }).click()
+    await expect(window.getByText('2 of 3', { exact: true })).toBeVisible()
+    await window.getByRole('button', { name: 'Previous match' }).click()
+    await expect(window.getByText('1 of 3', { exact: true })).toBeVisible()
+
+    await window.getByRole('button', { name: 'Show replace' }).click()
+    await window.getByRole('textbox', { name: 'Replace with' }).fill('thread')
+    await window.getByRole('button', { name: 'Replace All' }).click()
+    await expect(proseMirror).toContainText('A thread, another thread, and the last thread.')
+    await expect(window.getByText('No results', { exact: true })).toBeVisible()
+    await expect(window.locator('.dirty-dot')).toBeVisible()
+
+    await proseMirror.click()
+    await window.keyboard.press(`${modifier}+z`)
+    await expect(proseMirror).toContainText('A needle, another needle, and the last needle.')
+    await expect(window.locator('.document-search-match')).toHaveCount(3)
+
+    await findInput.focus()
+    await window.keyboard.press('Escape')
+    await expect(findInput).toHaveCount(0)
+
+    await window.getByRole('button', { name: 'Raw', exact: true }).click()
+    const source = window.locator('.cm-content')
+    await expect(source).toBeVisible()
+    await source.click()
+    await window.keyboard.press(`${modifier}+f`)
+
+    const rawFindInput = window.locator('.cm-search input[name="search"]')
+    await expect(rawFindInput).toBeFocused()
+    await rawFindInput.fill('needle')
+    await expect(window.locator('.cm-search button[name="next"]')).toBeVisible()
+    await expect(window.locator('.cm-search button[name="prev"]')).toBeVisible()
+
+    await window.locator('.cm-search input[name="replace"]').fill('thread')
+    await window.locator('.cm-search button[name="replaceAll"]').click()
+    await expect(source).toContainText('A thread, another thread, and the last thread.')
+    await expect(window.locator('.dirty-dot')).toBeVisible()
+
+    await window.locator('.cm-search button[name="close"]').click()
+    await source.click()
+    await window.keyboard.press(`${modifier}+s`)
+    await expect(window.locator('.dirty-dot')).not.toBeVisible({ timeout: 10_000 })
+    await expect.poll(() => readFile(markdownPath, 'utf-8')).toContain('thread')
+  } finally {
+    await closeElectronApp(electronApp)
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
 test('keeps normal collection context when the opened Markdown file is registered', async () => {
   const tempRoot = await mkdtemp(join(tmpdir(), 'tesseract collection open '))
   const profilePath = join(tempRoot, 'profile')

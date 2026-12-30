@@ -47,7 +47,7 @@ import { assetTree, fileTree } from '@renderer/stores/files'
 import { workspace } from '@renderer/stores/workspace.svelte'
 import { schema } from '@renderer/stores/schema'
 import { saveAsTabId } from '@renderer/stores/save-as'
-import { requestSave } from '@renderer/stores/editor'
+import { dispatchEditorCommand, requestSave } from '@renderer/stores/editor'
 
 function openDocument(filePath: string, content: string): string {
   const tabId = workspace.openTab(filePath)
@@ -131,6 +131,65 @@ describe('WysiwygEditor clipboard images', () => {
     expect(tab.isDirty).toBe(true)
     expect(tab.savedContent).toBe('old content')
     errorSpy.mockRestore()
+  })
+
+  it('detaches an open finder while the active tab is reloading', async () => {
+    const tabId = openDocument('notes/first.md', 'First needle')
+    const tab = workspace.tabs[tabId]
+    if (tab?.kind !== 'document') throw new Error('Expected document tab')
+    const view = render(WysiwygEditor, { props: { tabId } })
+    await vi.waitFor(() =>
+      expect(view.container.querySelector('.ProseMirror')?.textContent).toContain('First needle')
+    )
+
+    dispatchEditorCommand('edit.find')
+    const findInput = await screen.findByRole('textbox', { name: 'Find in document' })
+    await fireEvent.input(findInput, { target: { value: 'needle' } })
+
+    tab.content = null
+    tab.contentLoading = true
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Find in document' })).toBeNull()
+    )
+
+    tab.content = 'Reloaded needle'
+    tab.savedContent = tab.content
+    tab.contentLoading = false
+    await vi.waitFor(() => {
+      const input = screen.getByRole('textbox', { name: 'Find in document' }) as HTMLInputElement
+      expect(input.value).toBe('needle')
+    })
+    expect(view.container.querySelectorAll('.document-search-match')).toHaveLength(1)
+  })
+
+  it('does not steal document Find from auxiliary fields or dialogs', async () => {
+    const tabId = openDocument('notes/find.md', 'Find this text')
+    const view = render(WysiwygEditor, { props: { tabId } })
+    const proseMirror = await vi.waitFor(() => {
+      const element = view.container.querySelector<HTMLElement>('.ProseMirror')
+      expect(element).not.toBeNull()
+      return element!
+    })
+    const container = view.container.querySelector<HTMLElement>('.wysiwyg-editor-container')!
+    const platformModifier = navigator.platform.toLowerCase().includes('mac')
+      ? { metaKey: true }
+      : { ctrlKey: true }
+
+    const auxiliaryInput = document.createElement('input')
+    container.append(auxiliaryInput)
+    await fireEvent.keyDown(auxiliaryInput, { key: 'f', ...platformModifier })
+    expect(screen.queryByRole('textbox', { name: 'Find in document' })).toBeNull()
+
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    const dialogButton = document.createElement('button')
+    dialog.append(dialogButton)
+    container.append(dialog)
+    await fireEvent.keyDown(dialogButton, { key: 'f', ...platformModifier })
+    expect(screen.queryByRole('textbox', { name: 'Find in document' })).toBeNull()
+
+    await fireEvent.keyDown(proseMirror, { key: 'f', ...platformModifier })
+    expect(await screen.findByRole('textbox', { name: 'Find in document' })).toBeTruthy()
   })
 
   it('writes the pasted image before inserting it into the originating rich editor', async () => {

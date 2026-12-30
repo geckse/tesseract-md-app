@@ -211,6 +211,13 @@ export function buildTemplate(
     ...rendererOwned('CmdOrCtrl+K'),
     click: cmd('edit.search')
   }
+  const findItem: MenuItemConstructorOptions = {
+    id: 'edit.find',
+    label: state.graph.active ? 'Find in Graph…' : 'Find in Document…',
+    enabled: !state.graph.active || state.graph.ready,
+    ...rendererOwned('CmdOrCtrl+F'),
+    click: cmd(state.graph.active ? 'graph.search' : 'edit.find')
+  }
   if (isMac) {
     template.push({
       label: 'Edit',
@@ -225,6 +232,7 @@ export function buildTemplate(
         { role: 'delete' },
         { role: 'selectAll' },
         { type: 'separator' },
+        findItem,
         searchItem
       ]
     })
@@ -241,6 +249,7 @@ export function buildTemplate(
         { type: 'separator' },
         { role: 'selectAll' },
         { type: 'separator' },
+        findItem,
         searchItem
       ]
     })
@@ -411,7 +420,6 @@ export function buildTemplate(
         id: 'graph.search',
         label: 'Search Graph…',
         enabled: graphReady,
-        ...rendererOwned('CmdOrCtrl+F'),
         click: cmd('graph.search')
       },
       {

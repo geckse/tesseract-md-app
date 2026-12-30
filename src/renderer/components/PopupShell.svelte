@@ -192,6 +192,7 @@
       window.addEventListener('focus', refreshGraphMenuOnFocus)
     } else {
       contentReady = true
+      if (kind === 'document') window.api.onMenuCommand(handlePopupDocumentMenuCommand)
     }
 
     // Untitled notes: load the file tree so the Save As dialog can offer
@@ -336,6 +337,8 @@
         teardownShardInvalidationListener()
         window.api.removeMenuCommandListener()
         window.removeEventListener('focus', refreshGraphMenuOnFocus)
+      } else if (kind === 'document') {
+        window.api.removeMenuCommandListener()
       }
       unsubTheme()
       unsubThemeTokens()
@@ -379,6 +382,18 @@
     } catch (err) {
       console.error('Failed to save:', err)
     }
+  }
+
+  function handlePopupDocumentMenuCommand(command: import('../../preload/api').MenuCommand): void {
+    if (command.id === 'file.save') {
+      void handleSave()
+      return
+    }
+    if (command.id === 'view.toggle-editor-mode') {
+      handleModeChange(currentEditorMode === 'wysiwyg' ? 'editor' : 'wysiwyg')
+      return
+    }
+    handleMenuCommand(command)
   }
 
   function handleModeChange(mode: EditorMode): void {

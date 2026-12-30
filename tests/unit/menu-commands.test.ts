@@ -297,6 +297,9 @@ describe('handleMenuCommand', () => {
   })
 
   it('dispatches editor commands only with a focused document tab and no settings modal', () => {
+    handleMenuCommand({ id: 'edit.find' })
+    expect(dispatchEditorCommand).toHaveBeenCalledWith('edit.find', undefined)
+
     handleMenuCommand({ id: 'format.bold' })
     expect(dispatchEditorCommand).toHaveBeenCalledWith('format.bold', undefined)
 

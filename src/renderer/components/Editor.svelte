@@ -6,7 +6,7 @@
   import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
   import { history, historyKeymap, historyField } from '@codemirror/commands'
   import { defaultKeymap } from '@codemirror/commands'
-  import { search, searchKeymap } from '@codemirror/search'
+  import { openSearchPanel, search, searchKeymap } from '@codemirror/search'
   import { editorTheme } from '../lib/editor-theme'
   import { softRender } from '../lib/soft-render'
   import { frontmatterDecoration } from '../lib/frontmatter-decoration'
@@ -61,6 +61,11 @@
   } from '../lib/clipboard-image'
   import { registerComputedEditorAdapter } from '../stores/computed-editor-flush'
   import { saveExternalDocumentTab } from '../lib/external-document-save'
+
+  // Cmd/Ctrl+G belongs to Graph. Raw find navigation keeps F3/Shift+F3.
+  const documentSearchKeymap = searchKeymap.filter(
+    (binding) => binding.key !== 'Mod-g' && binding.key !== 'Mod-Alt-g'
+  )
 
   // ── Props ─────────────────────────────────────────────────────────────
   interface EditorProps {
@@ -301,7 +306,7 @@
       editorTheme(),
       keymap.of([{ key: 'Mod-s', run: () => handleSave() }]),
       search({ top: true }),
-      keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+      keymap.of([...defaultKeymap, ...historyKeymap, ...documentSearchKeymap]),
       EditorView.updateListener.of(handleUpdate),
       ...(EditorState.readOnly ? [EditorState.readOnly.of(readOnly)] : []),
       ...(EditorView.editable ? [EditorView.editable.of(!readOnly)] : []),
@@ -702,6 +707,9 @@
     const view = entry.view
 
     switch (signal.id) {
+      case 'edit.find':
+        openSearchPanel(view)
+        return
       case 'format.bold':
         applyInlineMark(view, '**')
         break

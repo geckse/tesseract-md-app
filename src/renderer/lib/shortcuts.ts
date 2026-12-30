@@ -160,6 +160,37 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 /**
+ * True when document Find should stay out of an auxiliary field or dialog.
+ * The editor surfaces and their own find panels are explicit exceptions.
+ */
+export function isDocumentFindBlockedTarget(target: EventTarget | null): boolean {
+  const el = target instanceof Element ? target : null
+  if (!el) return false
+  if (el.closest('.find-bar, .cm-search')) return false
+  if (el.closest('[role="dialog"], [aria-modal="true"]')) return true
+  if (el.closest('.ProseMirror, .cm-editor')) return false
+  return !!el.closest('input, textarea, select, [contenteditable="true"]')
+}
+
+/** Match an unmodified platform shortcut (Cmd on macOS, Ctrl elsewhere). */
+export function isExactPlatformShortcut(
+  event: KeyboardEvent,
+  key: string,
+  currentPlatform: Platform = detectPlatform()
+): boolean {
+  const platformModifier = currentPlatform === 'mac' ? event.metaKey : event.ctrlKey
+  const otherModifier = currentPlatform === 'mac' ? event.ctrlKey : event.metaKey
+
+  return (
+    event.key.toLowerCase() === key.toLowerCase() &&
+    platformModifier &&
+    !otherModifier &&
+    !event.shiftKey &&
+    !event.altKey
+  )
+}
+
+/**
  * Detect the current platform from navigator.
  */
 export function detectPlatform(): Platform {

@@ -62,6 +62,9 @@
   import { saveExternalDocumentTab } from '../lib/external-document-save'
   import { isExternalFileDrag } from '../lib/external-drop'
   import type { ImportedDroppedFile } from '../../preload/api'
+  import DocumentFindBar from './wysiwyg/DocumentFindBar.svelte'
+  import { isDocumentFindBlockedTarget, isExactPlatformShortcut } from '../lib/shortcuts'
+  import { selectedDocumentSearchQuery } from '../lib/tiptap/document-search-extension'
 
   // ── Props ─────────────────────────────────────────────────────────────
   interface WysiwygEditorProps {
@@ -128,6 +131,7 @@
 
   // ── Component State ───────────────────────────────────────────────────
   let editorHost: HTMLDivElement | undefined = $state(undefined)
+  let editorContainer: HTMLDivElement | undefined = $state(undefined)
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   let largeFileWarning = $state(false)
   let composingRetryTimer: ReturnType<typeof setTimeout> | null = null
@@ -272,6 +276,52 @@
 
   /** The TipTap Editor instance for the active tab (for BubbleMenu/ContextMenu). */
   let activeEditor = $state<import('@tiptap/core').Editor | null>(null)
+
+  // ── Find in document ─────────────────────────────────────────────────
+  let findOpen = $state(false)
+  let findQuery = $state('')
+
+  function openDocumentFind(): void {
+    const editor = activeEditor
+    if (!editor) return
+
+    if (!findOpen) {
+      const selected = selectedDocumentSearchQuery(editor)
+      if (selected) findQuery = selected
+      findOpen = true
+      // DocumentFindBar owns first-mount autofocus. Scheduling a second
+      // select here can race with immediate typing and replace its first key.
+      return
+    }
+
+    requestAnimationFrame(() => {
+      const input = editorContainer?.querySelector<HTMLInputElement>(
+        '.find-input[aria-label="Find in document"]'
+      )
+      input?.focus()
+      input?.select()
+    })
+  }
+
+  function closeDocumentFind(): void {
+    findOpen = false
+    const editor = activeEditor
+    requestAnimationFrame(() => {
+      if (editor && activeEditor === editor && !editor.isDestroyed) editor.commands.focus()
+    })
+  }
+
+  function handleFindShortcut(event: KeyboardEvent): void {
+    if (!isExactPlatformShortcut(event, 'f')) return
+    if (isDocumentFindBlockedTarget(event.target)) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    openDocumentFind()
+  }
 
   // ── Link Modal ─────────────────────────────────────────────────────────
   let linkModalOpen = $state(false)
@@ -897,6 +947,9 @@
     const editor = entry.editor.editor
 
     switch (signal.id) {
+      case 'edit.find':
+        openDocumentFind()
+        break
       case 'format.bold':
         editor.chain().focus().toggleBold().run()
         break
@@ -1280,7 +1333,12 @@
 </script>
 
 {#if activeDocTab}
-  <div class="wysiwyg-editor-container">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="wysiwyg-editor-container"
+    bind:this={editorContainer}
+    onkeydowncapture={handleFindShortcut}
+  >
     {#if activeDocTab.origin === 'collection'}
       <ConflictNotification filePath={activeDocTab.filePath} />
     {/if}
@@ -1302,6 +1360,15 @@
           <span class="material-symbols-outlined">close</span>
         </button>
       </div>
+    {/if}
+    {#if findOpen && activeEditor}
+      <DocumentFindBar
+        editor={activeEditor}
+        initialQuery={findQuery}
+        readOnly={activeDocTab.readOnly}
+        onquerychange={(query) => (findQuery = query)}
+        onclose={closeDocumentFind}
+      />
     {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="wysiwyg-scroll" ondragover={handleEditorDragOver} ondropcapture={handleEditorDrop}>

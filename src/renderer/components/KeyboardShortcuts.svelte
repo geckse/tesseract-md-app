@@ -51,6 +51,7 @@
     {
       name: 'Editing',
       shortcuts: [
+        { label: 'Find in Document', keys: getShortcutDisplay('F', true) },
         { label: 'Toggle Editor/Raw Mode', keys: getShortcutDisplay('E', true) },
         { label: 'Undo (table)', keys: getShortcutDisplay('Z', true) },
         { label: 'Redo (table)', keys: getShortcutDisplay('Z', true, true) }
