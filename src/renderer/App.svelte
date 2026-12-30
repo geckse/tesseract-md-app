@@ -170,6 +170,19 @@
       }
     }
 
+    // Critical interaction wiring must be installed before any optional
+    // startup integration. A synchronous failure in a watcher/notification
+    // setup must never leave a fully rendered but inert editor behind.
+    window.api.onMenuCommand(handleMenuCommand)
+
+    const safeStartup = (label: string, setup: () => void): void => {
+      try {
+        setup()
+      } catch (error) {
+        console.error(`Failed to initialize ${label}:`, error)
+      }
+    }
+
     // Load collections first, then restore tab session once the active collection is known.
     // restoreSession() validates file existence via the preload API, so it needs an active collection.
     const mainWindowReady = loadCollections(initialCollectionId).then(async () => {
@@ -195,20 +208,20 @@
       // Restart the mdvdb watcher if it was left running for this collection
       restoreWatcherForCollection().catch(() => {})
     })
-    loadFavorites()
-    setupWatcherListener()
-    setupIngestListener()
-    setupActivityLogListener()
-    setupVaultListener()
-    setupFileSyncListener()
-    setupUpdateListener()
-    setupObsidianImportListener()
-    setupShardInvalidationListener()
-    fetchWatcherStatus()
-    loadOnboardingState()
-    loadEditorFontSize()
-    loadAccentColors()
-    loadTheme()
+    safeStartup('favorites', loadFavorites)
+    safeStartup('watcher listener', setupWatcherListener)
+    safeStartup('ingest listener', setupIngestListener)
+    safeStartup('activity log listener', setupActivityLogListener)
+    safeStartup('vault listener', setupVaultListener)
+    safeStartup('file synchronization listener', setupFileSyncListener)
+    safeStartup('update listener', setupUpdateListener)
+    safeStartup('Obsidian import listener', setupObsidianImportListener)
+    safeStartup('Shard invalidation listener', setupShardInvalidationListener)
+    safeStartup('watcher status', fetchWatcherStatus)
+    safeStartup('onboarding state', loadOnboardingState)
+    safeStartup('editor font size', loadEditorFontSize)
+    safeStartup('accent colors', loadAccentColors)
+    safeStartup('theme', loadTheme)
 
     // Flush the session synchronously on quit/reload — the debounced save
     // would silently drop a layout change made in its last 500ms.
@@ -302,9 +315,6 @@
           console.error('Failed to open collection document:', error)
         })
     })
-
-    // Native menu commands (File/Format/View/Graph/Collection/Help — phase 43)
-    window.api.onMenuCommand(handleMenuCommand)
 
     // Keep the app-global native menu tied to this window's focused tab.
     const reportMenuContext = (active = get(graphViewActive)): void => {

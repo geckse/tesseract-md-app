@@ -12,6 +12,16 @@ function sourceFiles(directory: string): string[] {
 }
 
 describe('release hygiene', () => {
+  it('registers critical editor interaction before optional startup integrations', () => {
+    const appSource = readFileSync(join(appRoot, 'src/renderer/App.svelte'), 'utf8')
+    const menuRegistration = appSource.indexOf('window.api.onMenuCommand(handleMenuCommand)')
+    const optionalStartup = appSource.indexOf("safeStartup('watcher listener'")
+
+    expect(menuRegistration).toBeGreaterThan(-1)
+    expect(optionalStartup).toBeGreaterThan(menuRegistration)
+    expect(appSource).toContain('const safeStartup = (label: string, setup: () => void): void =>')
+  })
+
   it('ships the MIT license in the app repository', () => {
     expect(existsSync(join(appRoot, 'LICENSE'))).toBe(true)
   })
