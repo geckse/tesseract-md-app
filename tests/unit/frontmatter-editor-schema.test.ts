@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 const propertyOpsMock = vi.hoisted(() => ({
   applyOverlayFieldPatch: vi.fn()
@@ -36,6 +38,7 @@ Object.defineProperty(globalThis, 'window', {
 })
 
 import DocumentHeader from '@renderer/components/wysiwyg/DocumentHeader.svelte'
+import { parseFrontmatterData } from '@renderer/lib/tiptap/markdown-bridge'
 import { documentInfo } from '@renderer/stores/properties'
 import type { Schema, SchemaField } from '../../src/renderer/types/cli'
 
@@ -168,7 +171,7 @@ describe('DocumentHeader schema integration', () => {
     expect(yaml).toContain('author: Grace')
   })
 
-  it('renders <select> for fields with allowed_values', () => {
+  it('renders a compact pill select for fields with allowed_values', () => {
     const schema = makeSchema([
       makeSchemaField({
         name: 'status',
@@ -188,6 +191,19 @@ describe('DocumentHeader schema integration', () => {
     const select = container.querySelector('select.pr-select') as HTMLSelectElement
     expect(select).toBeTruthy()
     expect(select.tagName).toBe('SELECT')
+
+    // Component CSS is extracted by Vite in unit tests, so verify the geometry
+    // contract from the scoped source alongside the rendered control.
+    const propertyRowSource = readFileSync(
+      resolve(process.cwd(), 'src/renderer/components/wysiwyg/PropertyRow.svelte'),
+      'utf-8'
+    )
+    const selectRule = propertyRowSource.match(/\.pr-select\s*\{([^}]+)\}/)?.[1]
+    expect(selectRule).toContain('width: auto')
+    expect(selectRule).toContain('max-width: 100%')
+    expect(selectRule).toContain('min-height: 24px')
+    expect(selectRule).toContain('field-sizing: content')
+    expect(selectRule).toContain('border-radius: var(--radius-full, 9999px)')
 
     const options = Array.from(select.querySelectorAll('option'))
     const optionValues = options.map((o) => o.value)
@@ -777,7 +793,42 @@ describe('DocumentHeader schema integration', () => {
       }
     })
 
-    expect(screen.getByDisplayValue('Alice')).toBeTruthy()
+    const input = screen.getByDisplayValue('Alice')
+    expect(input).toBeTruthy()
+    expect(input.tagName).toBe('INPUT')
+  })
+
+  it('renders and persists multiline text fields without flattening line breaks', async () => {
+    const address = 'August-Rebel-Straße 26-53, Haus 41\n14482 Potsdam\nGermany'
+    const editedAddress = 'August-Rebel-Straße 26-53, Haus 41\n14482 Potsdam\nGermany, EU'
+    const onFrontmatterUpdate = vi.fn()
+    const schema = makeSchema([makeSchemaField({ name: 'address' })])
+
+    render(DocumentHeader, {
+      props: {
+        frontmatterYaml: [
+          'address: |-',
+          '  August-Rebel-Straße 26-53, Haus 41',
+          '  14482 Potsdam',
+          '  Germany'
+        ].join('\n'),
+        onFrontmatterUpdate,
+        schema,
+        ...defaultProps
+      }
+    })
+
+    const textarea = screen.getByRole('textbox', {
+      name: 'address value'
+    }) as HTMLTextAreaElement
+    expect(textarea.tagName).toBe('TEXTAREA')
+    expect(textarea.value).toBe(address)
+    expect(textarea.rows).toBe(3)
+
+    await fireEvent.input(textarea, { target: { value: editedAddress } })
+
+    const emittedYaml = onFrontmatterUpdate.mock.calls.at(-1)?.[0] as string
+    expect(parseFrontmatterData(emittedYaml).address).toBe(editedAddress)
   })
 
   it('renders file name editor with correct name', () => {

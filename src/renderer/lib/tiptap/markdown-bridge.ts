@@ -189,6 +189,10 @@ function formatYamlValue(value: JsonValue): string {
   if (typeof value === 'boolean') return String(value)
   if (typeof value === 'number') return String(value)
   if (typeof value === 'string') {
+    // JSON strings are valid YAML double-quoted scalars. Escaping line breaks
+    // keeps multiline text exact without having to reproduce YAML's block
+    // scalar indentation and chomping rules here.
+    if (/[\r\n]/.test(value)) return JSON.stringify(value)
     // Quote strings that could be misinterpreted
     if (
       /^(true|false|null|-?\d+(\.\d+)?)$/.test(value) ||

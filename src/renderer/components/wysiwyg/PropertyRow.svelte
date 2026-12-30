@@ -289,6 +289,31 @@
   let valueAcAnchor = $state<HTMLElement | null>(null)
   let valueAcFilter = $state('')
 
+  const isMultilineText = $derived(
+    fieldType === 'text' && typeof value === 'string' && /[\r\n]/.test(value)
+  )
+  const multilineTextRows = $derived(
+    typeof value === 'string' ? Math.max(2, value.split(/\r\n|\r|\n/).length) : 2
+  )
+
+  function handleTextValueInput(event: Event): void {
+    const target = event.currentTarget as HTMLInputElement | HTMLTextAreaElement
+    onValueChange(target.value)
+    valueAcFilter = target.value
+    if (!showValueAc) showValueAc = true
+  }
+
+  function handleTextValueFocus(event: FocusEvent): void {
+    showValueAc = true
+    valueAcAnchor = event.currentTarget as HTMLElement
+    valueAcFilter = String(value ?? '')
+  }
+
+  function handleTextValueBlur(event: FocusEvent): void {
+    const related = event.relatedTarget as HTMLElement | null
+    if (!related?.closest?.('.autocomplete-dropdown')) showValueAc = false
+  }
+
   let tagAcAnchor = $state<HTMLElement | null>(null)
   let showTagAc = $state(false)
   let tagAcFilter = $state('')
@@ -367,7 +392,7 @@
   }
 </script>
 
-<div class="pr">
+<div class="pr" class:pr-multiline-row={isMultilineText}>
   {#if isComputed && effectiveComputedType}
     <span class="material-symbols-outlined pr-type-icon" title={effectiveComputedType}
       >{computedFieldIcon(effectiveComputedType)}</span
@@ -750,30 +775,31 @@
       <JsonEditor {value} ariaLabel="{rowKey} value" {onValueChange} />
     {:else}
       {@const statusColor = typeof value === 'string' ? getStatusColor(value) : null}
-      <input
-        class="pr-val"
-        class:pr-status={!!statusColor}
-        style={statusColor ? `color: ${statusColor}; border-color: ${statusColor}40;` : ''}
-        type="text"
-        value={String(value ?? '')}
-        aria-label="{rowKey} value"
-        bind:this={valueAcAnchor}
-        oninput={(e) => {
-          const val = (e.target as HTMLInputElement).value
-          onValueChange(val)
-          valueAcFilter = val
-          if (!showValueAc) showValueAc = true
-        }}
-        onfocus={(e) => {
-          showValueAc = true
-          valueAcAnchor = e.target as HTMLElement
-          valueAcFilter = String(value ?? '')
-        }}
-        onblur={(e: FocusEvent) => {
-          const related = e.relatedTarget as HTMLElement | null
-          if (!related?.closest?.('.autocomplete-dropdown')) showValueAc = false
-        }}
-      />
+      {#if isMultilineText}
+        <textarea
+          class="pr-val pr-multiline-value"
+          value={String(value ?? '')}
+          rows={multilineTextRows}
+          aria-label="{rowKey} value"
+          bind:this={valueAcAnchor}
+          oninput={handleTextValueInput}
+          onfocus={handleTextValueFocus}
+          onblur={handleTextValueBlur}
+        ></textarea>
+      {:else}
+        <input
+          class="pr-val"
+          class:pr-status={!!statusColor}
+          style={statusColor ? `color: ${statusColor}; border-color: ${statusColor}40;` : ''}
+          type="text"
+          value={String(value ?? '')}
+          aria-label="{rowKey} value"
+          bind:this={valueAcAnchor}
+          oninput={handleTextValueInput}
+          onfocus={handleTextValueFocus}
+          onblur={handleTextValueBlur}
+        />
+      {/if}
       {#if showValueAc && valueAcAnchor}
         {@const samples = getFilteredSamples()}
         {#if samples.length > 0}
@@ -866,6 +892,9 @@
   }
   .pr:hover {
     background: var(--overlay-hover, rgba(255, 255, 255, 0.03));
+  }
+  .pr-multiline-row {
+    align-items: flex-start;
   }
 
   .pr-type-icon {
@@ -1093,20 +1122,40 @@
     text-align: center;
   }
 
+  .pr-multiline-value {
+    box-sizing: border-box;
+    display: block;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    resize: vertical;
+    white-space: pre-wrap;
+  }
+
   .pr-select {
+    width: auto;
+    max-width: 100%;
+    min-height: 24px;
+    field-sizing: content;
     appearance: none;
     background-color: color-mix(in srgb, var(--value-color-base) 14%, transparent);
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 6px center;
     border-color: color-mix(in srgb, var(--value-color) 42%, transparent);
+    border-radius: var(--radius-full, 9999px);
     color: var(--value-color);
-    padding-right: 22px;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 22px 2px 10px;
     cursor: pointer;
   }
   .pr-select:hover,
   .pr-select:focus {
     border-color: color-mix(in srgb, var(--value-color) 68%, transparent);
+  }
+  .pr-select:focus-visible {
+    outline: 2px solid var(--color-primary, #00e5ff);
+    outline-offset: 2px;
   }
 
   .pr-date-wrap {

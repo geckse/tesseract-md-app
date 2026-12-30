@@ -170,6 +170,13 @@ describe('serializeFrontmatter', () => {
     expect(parsed.draft).toBe(false)
     expect(parsed.tags).toEqual(['x', 'y'])
   })
+
+  it('round-trips multiline string values', () => {
+    const address = 'Line one\nLine two\nLine three'
+    const yaml = serializeFrontmatter({ address })
+
+    expect(parseFrontmatterData(yaml)).toEqual({ address })
+  })
 })
 
 describe('serializeFrontmatterPreservingFields', () => {
