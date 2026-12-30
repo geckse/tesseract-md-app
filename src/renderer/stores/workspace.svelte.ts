@@ -1656,11 +1656,13 @@ class WorkspaceStore {
       if (!data.filePath) return ''
 
       // Check if the file is already open in this pane — switch to it instead
-      const existingTabId = this._findTabByFilePath(
-        data.filePath,
-        targetPaneId,
-        data.documentOrigin === 'activity-log' ? 'activity-log' : 'collection'
-      )
+      const existingTabId = data.allowDuplicate
+        ? null
+        : this._findTabByFilePath(
+            data.filePath,
+            targetPaneId,
+            data.documentOrigin === 'activity-log' ? 'activity-log' : 'collection'
+          )
       if (existingTabId) {
         this.switchTab(existingTabId, targetPaneId)
         return existingTabId

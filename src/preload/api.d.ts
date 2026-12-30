@@ -554,6 +554,21 @@ export interface PersistedWindowState {
   bottomPanel?: PersistedBottomPanel
 }
 
+/** Durable recovery copy of one dirty Markdown editor tab. */
+export interface RecoveryDraft {
+  id: string
+  collectionId: string
+  filePath: string
+  title: string
+  isUntitled: boolean
+  content: string
+  savedContent: string | null
+  editorMode: string
+  paneIndex: number
+  tabIndex: number
+  updatedAt: number
+}
+
 /**
  * Serialized tab data for cross-window transfer (detach/attach).
  * Content is only included when the tab is dirty (unsaved changes).
@@ -572,6 +587,8 @@ export interface TabTransferData {
   isUntitled?: boolean
   content?: string | null
   savedContent?: string | null
+  /** Recovery-only: retain independent dirty copies of the same path. */
+  allowDuplicate?: boolean
   mimeCategory?: string
   imageEditDraft?: ImageEditDraft
   graphLevel?: string
@@ -991,6 +1008,12 @@ export interface MdvdbApi {
   /** Synchronous flush for beforeunload — survives window teardown. */
   saveWindowSessionSync(session: PersistedWindowState): void
   getWindowSession(): Promise<PersistedWindowState | null>
+
+  // Durable unsaved-document recovery
+  saveRecoveryDrafts(collectionId: string, drafts: RecoveryDraft[]): Promise<void>
+  saveRecoveryDraftsSync(collectionId: string, drafts: RecoveryDraft[]): void
+  loadRecoveryDrafts(collectionId: string): Promise<RecoveryDraft[]>
+  deleteRecoveryDrafts(collectionId: string): Promise<void>
 
   // Multi-window management
   /** Open a full app window, optionally with a specific collection selected. */

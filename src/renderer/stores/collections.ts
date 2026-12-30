@@ -128,8 +128,21 @@ export async function removeCollection(id: string): Promise<void> {
   resetCollectionInfo()
 }
 
-/** Set the active collection and fetch its status. */
-export async function setActiveCollection(id: string): Promise<void> {
+let collectionSwitchChain = Promise.resolve()
+
+/** Set the active collection and fetch its status. Collection resets are serialized. */
+export function setActiveCollection(id: string): Promise<void> {
+  const next = collectionSwitchChain.then(() => performCollectionSwitch(id))
+  collectionSwitchChain = next.catch(() => {})
+  return next
+}
+
+async function performCollectionSwitch(id: string): Promise<void> {
+  const previousId = get(activeCollectionId)
+  if (previousId && previousId !== id) {
+    const { persistRecoveryDrafts } = await import('./draft-recovery')
+    await persistRecoveryDrafts(previousId, true)
+  }
   await window.api.setActiveCollection(id)
   invalidateCollectionMetadataRequests()
   activeCollectionId.set(id)

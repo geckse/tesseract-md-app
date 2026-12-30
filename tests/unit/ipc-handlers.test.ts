@@ -626,6 +626,9 @@ describe('registerIpcHandlers', () => {
     expect(channels).toContain('tab:detach')
     expect(channels).toContain('tab:attach')
     expect(channels).toContain('tab:take-pending')
+    expect(channels).toContain('drafts:save')
+    expect(channels).toContain('drafts:load')
+    expect(channels).toContain('drafts:delete')
     expect(channels).toContain('session:save')
     expect(channels).toContain('session:get')
     expect(channels).toContain('store:get-zoom-level')
@@ -696,7 +699,7 @@ describe('registerIpcHandlers', () => {
     expect(channels).toContain('cli:cancel-ingest')
     expect(channels).toContain('activity-log:open-today')
     expect(channels).toContain('activity-log:read')
-    expect(channels).toHaveLength(178)
+    expect(channels).toHaveLength(181)
   })
 })
 

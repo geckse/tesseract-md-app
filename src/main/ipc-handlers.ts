@@ -74,6 +74,7 @@ import type {
   ExternalDroppedFileDescriptor,
   ImportedDroppedFile
 } from '../preload/api'
+import type { RecoveryDraft } from '../preload/api'
 import type { NativeConfirmationOptions, NativeMessageOptions } from '../preload/api'
 import type { PropertyValueColorSelection } from '../shared/value-colors'
 import type { ImageEditRequest } from '../shared/image-edit'
@@ -104,6 +105,12 @@ import {
 import { createExampleCollection } from './example-collection'
 import { getCollectionInfo } from './collection-info'
 import { clearWindowMenuContext, refreshAppMenu, updateWindowMenuContext } from './menu'
+import {
+  deleteRecoveryDrafts,
+  loadRecoveryDrafts,
+  saveRecoveryDrafts,
+  saveRecoveryDraftsSync
+} from './draft-store'
 import {
   maybeSyncObsidianTopics,
   scheduleObsidianSync,
@@ -1346,6 +1353,7 @@ export function registerIpcHandlers(windowManager: WindowManager, ptyManager?: P
 
       // Clean up saved table views for this collection
       await import('./table-views').then((m) => m.cleanupCollectionTableViews(id))
+      await deleteRecoveryDrafts(id)
 
       // Clean up accent color override for this collection
       const colors = s.get('collectionColors', {})
@@ -1411,6 +1419,42 @@ export function registerIpcHandlers(windowManager: WindowManager, ptyManager?: P
       }
     })
   )
+
+  ipcMain.handle('drafts:save', (_event, collectionId: string, drafts: RecoveryDraft[]) =>
+    wrapHandler(async () => {
+      if (!getCollections().some((collection) => collection.id === collectionId)) {
+        throw new Error('Collection not found')
+      }
+      if (!Array.isArray(drafts) || drafts.some((draft) => draft.collectionId !== collectionId)) {
+        throw new Error('Invalid recovery drafts')
+      }
+      await saveRecoveryDrafts(collectionId, drafts)
+    })
+  )
+
+  ipcMain.handle('drafts:load', (_event, collectionId: string) =>
+    wrapHandler(async () => {
+      if (!getCollections().some((collection) => collection.id === collectionId)) return []
+      return loadRecoveryDrafts(collectionId)
+    })
+  )
+
+  ipcMain.handle('drafts:delete', (_event, collectionId: string) =>
+    wrapHandler(async () => {
+      await deleteRecoveryDrafts(collectionId)
+    })
+  )
+
+  ipcMain.on('drafts:save-sync', (event, collectionId: string, drafts: RecoveryDraft[]) => {
+    try {
+      const validCollection = getCollections().some((collection) => collection.id === collectionId)
+      const validDrafts =
+        Array.isArray(drafts) && drafts.every((draft) => draft.collectionId === collectionId)
+      if (validCollection && validDrafts) saveRecoveryDraftsSync(collectionId, drafts)
+    } finally {
+      event.returnValue = true
+    }
+  })
 
   ipcMain.handle('collections:get-active', () => wrapHandler(async () => getActiveCollection()))
 

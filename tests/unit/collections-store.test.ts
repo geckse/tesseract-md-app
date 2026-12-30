@@ -10,7 +10,8 @@ const mockApi = {
   setActiveCollection: vi.fn(),
   status: vi.fn(),
   doctor: vi.fn(),
-  info: vi.fn()
+  info: vi.fn(),
+  saveRecoveryDrafts: vi.fn().mockResolvedValue(undefined)
 }
 
 Object.defineProperty(globalThis, 'window', {

@@ -215,6 +215,12 @@ const api: MdvdbApi = {
   removeCollection: (id) => invoke('collections:remove', id),
   setActiveCollection: (id) => invoke('collections:set-active', id),
   getActiveCollection: () => invoke('collections:get-active'),
+  saveRecoveryDrafts: (collectionId, drafts) => invoke('drafts:save', collectionId, drafts),
+  saveRecoveryDraftsSync: (collectionId, drafts) => {
+    ipcRenderer.sendSync('drafts:save-sync', collectionId, drafts)
+  },
+  loadRecoveryDrafts: (collectionId) => invoke('drafts:load', collectionId),
+  deleteRecoveryDrafts: (collectionId) => invoke('drafts:delete', collectionId),
   checkCollectionSkills: (collectionId) => invoke('skills:check-collection', collectionId),
   installCollectionSkills: (collectionId, targetId) =>
     invoke('skills:install-collection', collectionId, targetId),

@@ -136,6 +136,11 @@
     setupComputedEditorFlushListener,
     setupComputedSchemaAppliedListener
   } from './stores/computed-editor-flush'
+  import {
+    collectRecoveryDrafts,
+    persistRecoveryDraftsInBackground,
+    restoreRecoveryDrafts
+  } from './stores/draft-recovery'
 
   // ── Popup Mode Detection ──────────────────────────────────────────
   const popupParams = new URLSearchParams(window.location.search)
@@ -207,6 +212,15 @@
           // No saved session — enable persistence so this session gets auto-saved
           workspace.enablePersistence()
         }
+        const collection = get(activeCollection)
+        if (collectionId && collection) {
+          await restoreRecoveryDrafts(
+            collectionId,
+            collection.path,
+            () => get(activeCollectionId) === collectionId
+          )
+          syncFileStoresFromTab()
+        }
       } catch {
         // If restore fails, still enable persistence for this session
         workspace.enablePersistence()
@@ -233,6 +247,18 @@
     // would silently drop a layout change made in its last 500ms.
     const flushSession = (): void => workspace.flushSessionSync()
     window.addEventListener('beforeunload', flushSession)
+
+    const recoveryTimer = window.setInterval(() => {
+      const collectionId = get(activeCollectionId)
+      if (collectionId) persistRecoveryDraftsInBackground(collectionId)
+    }, 750)
+    const flushRecovery = (): void => {
+      const collectionId = get(activeCollectionId)
+      if (collectionId) {
+        window.api.saveRecoveryDraftsSync(collectionId, collectRecoveryDrafts(collectionId))
+      }
+    }
+    window.addEventListener('beforeunload', flushRecovery)
 
     // Dirty-close guard: main intercepts native window close and asks us.
     // Flush the session first, then confirm immediately when clean or after
@@ -713,12 +739,14 @@
 
     // Reset all collection-dependent state when switching collections
     let firstRun = true
+    let recoveryGeneration = 0
     const unsub = activeCollectionId.subscribe((collectionId) => {
       // Skip the initial subscription fire — state is already clean on mount
       if (firstRun) {
         firstRun = false
         return
       }
+      const currentRecoveryGeneration = ++recoveryGeneration
       // Capture this before resetFileState() resets the workspace and makes
       // graphViewActive false, otherwise an active graph is never reloaded.
       const wasGraphActive = get(graphViewActive)
@@ -741,6 +769,20 @@
       // generation guard discards results from rapid consecutive switches.
       void resetGraphForCollectionSwitch(wasGraphActive)
       if (collectionId) void restoreShardForCollection(collectionId)
+      if (collectionId) {
+        const collection = get(activeCollection)
+        if (collection) {
+          void restoreRecoveryDrafts(
+            collectionId,
+            collection.path,
+            () =>
+              currentRecoveryGeneration === recoveryGeneration &&
+              get(activeCollectionId) === collectionId
+          ).then(() => {
+            if (currentRecoveryGeneration === recoveryGeneration) syncFileStoresFromTab()
+          })
+        }
+      }
       // Restart the mdvdb watcher if the new collection had it running
       restoreWatcherForCollection().catch(() => {})
     })
@@ -761,6 +803,8 @@
       unregisterShortcuts.forEach((unregister) => unregister())
       shortcutManager.detach()
       window.removeEventListener('beforeunload', flushSession)
+      window.removeEventListener('beforeunload', flushRecovery)
+      window.clearInterval(recoveryTimer)
       window.api.removeCloseRequestListener()
       document.removeEventListener('mousedown', handleClickAway)
       teardownWatcherListener()
