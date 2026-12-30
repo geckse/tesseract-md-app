@@ -1,120 +1,179 @@
 <script lang="ts">
-  import { activeCollection } from '../stores/collections'
+  import { onDestroy } from 'svelte'
   import { get } from 'svelte/store'
+  import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
+  import PdfPageOrganizer from './PdfPageOrganizer.svelte'
+  import { activeCollection } from '../stores/collections'
+  import {
+    PDF_EDIT_WARNING,
+    buildPdfExtractionPlan,
+    pdfDefaultSavePath,
+    pdfOutputName,
+    type PdfOrganizerPage,
+    type PdfOrganizerSource
+  } from '../lib/pdf-pages'
 
   interface Props {
     filePath?: string
     collectionPath?: string
     /** Renderer-owned object URL for an ephemeral file outside a collection. */
     sourceUrl?: string
+    /** Canonical source path used only to choose the initial Save As folder. */
+    sourcePath?: string
     /** Sender-bound capability used for "Open in Default App". */
     externalId?: string
   }
 
-  let { filePath = '', collectionPath, sourceUrl, externalId }: Props = $props()
+  const CURRENT_SOURCE_ID = 'current-pdf'
+
+  let { filePath = '', collectionPath, sourceUrl, sourcePath, externalId }: Props = $props()
 
   let loading = $state(true)
+  let rendering = $state(false)
   let error = $state<string | null>(null)
+  let operationError = $state<string | null>(null)
+  let operationNotice = $state<string | null>(null)
   let totalPages = $state(0)
   let currentPage = $state(1)
   let canvasContainer: HTMLDivElement | null = $state(null)
   let zoom = $state(1.0)
+  let pdfDocument: PDFDocumentProxy | null = null
+  let loadGeneration = 0
+  let renderGeneration = 0
+  let sourceSequence = 0
 
-  async function loadPdf() {
+  let organizerOpen = $state(false)
+  let organizerPages = $state<PdfOrganizerPage[]>([])
+  let organizerSources = $state<PdfOrganizerSource[]>([])
+  let selectedPageIds = $state<Set<string>>(new Set())
+  let addingPdfs = $state(false)
+  let creatingPdf = $state(false)
+
+  const sourceName = $derived((sourcePath || filePath).split(/[\\/]/).at(-1) || 'document.pdf')
+
+  function resolvedSourcePath(): string | null {
+    if (sourcePath) return sourcePath
+    if (sourceUrl) return null
+    const root = collectionPath || get(activeCollection)?.path
+    if (!root) return null
+    return `${root.replace(/[\\/]+$/, '')}/${filePath.replace(/^[\\/]+/, '')}`
+  }
+
+  function defaultSavePath(outputName: string): string {
+    return pdfDefaultSavePath(outputName, resolvedSourcePath())
+  }
+
+  function base64ToBytes(base64: string): Uint8Array {
+    const binaryString = atob(base64)
+    const bytes = new Uint8Array(binaryString.length)
+    for (let i = 0; i < binaryString.length; i++) bytes[i] = binaryString.charCodeAt(i)
+    return bytes
+  }
+
+  async function loadSourceBytes(): Promise<Uint8Array> {
+    if (sourceUrl) {
+      const response = await fetch(sourceUrl)
+      if (!response.ok) throw new Error(`Could not read PDF (${response.status})`)
+      return new Uint8Array(await response.arrayBuffer())
+    }
+
+    const collection = get(activeCollection)
+    const root = collectionPath || collection?.path
+    if (!root) throw new Error('No active collection')
+    const absolutePath = `${root.replace(/\/+$/, '')}/${filePath.replace(/^\/+/, '')}`
+    return base64ToBytes(await window.api.readBinary(absolutePath))
+  }
+
+  async function renderPdf(doc: PDFDocumentProxy, generation: number): Promise<void> {
+    const thisRender = ++renderGeneration
+    if (canvasContainer) canvasContainer.innerHTML = ''
+
+    for (let i = 1; i <= doc.numPages; i++) {
+      if (generation !== loadGeneration || thisRender !== renderGeneration) return
+      const page = await doc.getPage(i)
+      const naturalViewport = page.getViewport({ scale: 1 })
+      const viewerWidth = canvasContainer?.parentElement?.clientWidth ?? 0
+      const availableWidth = Math.max(0, viewerWidth - 48)
+      const fitScale =
+        availableWidth > 0 ? Math.min(1.5, availableWidth / naturalViewport.width) : 1.5
+      const viewport = page.getViewport({ scale: fitScale * zoom })
+
+      const pageContainer = document.createElement('div')
+      pageContainer.className = 'pdf-page'
+      pageContainer.dataset.page = String(i)
+      pageContainer.style.width = `${viewport.width}px`
+      pageContainer.style.height = `${viewport.height}px`
+      pageContainer.style.setProperty('--total-scale-factor', String(viewport.scale))
+      pageContainer.style.setProperty('--scale-round-x', '1px')
+      pageContainer.style.setProperty('--scale-round-y', '1px')
+
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.ceil(viewport.width)
+      canvas.height = Math.ceil(viewport.height)
+      canvas.className = 'pdf-page-canvas'
+
+      const textLayerContainer = document.createElement('div')
+      textLayerContainer.className = 'textLayer'
+      textLayerContainer.dataset.page = String(i)
+      textLayerContainer.setAttribute('aria-label', `Selectable text for page ${i}`)
+
+      pageContainer.append(canvas, textLayerContainer)
+      canvasContainer?.appendChild(pageContainer)
+
+      const ctx = canvas.getContext('2d')
+      if (ctx) await page.render({ canvasContext: ctx, viewport }).promise
+
+      try {
+        const textContent = await page.getTextContent({
+          includeMarkedContent: true,
+          disableNormalization: false
+        })
+        const pdfjsLib = await import('pdfjs-dist')
+        const textLayer = new pdfjsLib.TextLayer({
+          textContentSource: textContent,
+          container: textLayerContainer,
+          viewport
+        })
+        await textLayer.render()
+      } catch {
+        // Keep the rendered page usable when a malformed PDF has no extractable text layer.
+        textLayerContainer.remove()
+      }
+    }
+  }
+
+  async function loadPdf(): Promise<void> {
+    const generation = ++loadGeneration
+    renderGeneration++
     loading = true
     error = null
+    operationError = null
+    operationNotice = null
+    organizerOpen = false
+    void pdfDocument?.destroy()
+    pdfDocument = null
 
     try {
-      let bytes: Uint8Array
-      if (sourceUrl) {
-        const response = await fetch(sourceUrl)
-        if (!response.ok) throw new Error(`Could not read PDF (${response.status})`)
-        bytes = new Uint8Array(await response.arrayBuffer())
-      } else {
-        const collection = get(activeCollection)
-        const root = collectionPath || collection?.path
-        if (!root) throw new Error('No active collection')
-
-        const absolutePath = `${root.replace(/\/+$/, '')}/${filePath.replace(/^\/+/, '')}`
-        const base64 = await window.api.readBinary(absolutePath)
-        const binaryString = atob(base64)
-        bytes = new Uint8Array(binaryString.length)
-        for (let i = 0; i < binaryString.length; i++) {
-          bytes[i] = binaryString.charCodeAt(i)
-        }
-      }
-
-      // Dynamic import for pdfjs-dist
+      const bytes = await loadSourceBytes()
       const pdfjsLib = await import('pdfjs-dist')
-
-      // Configure worker — use Vite's URL resolution pattern
       const workerUrl = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url)
       pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl.href
 
       const doc = await pdfjsLib.getDocument({ data: bytes }).promise
+      if (generation !== loadGeneration) {
+        void doc.destroy()
+        return
+      }
+      pdfDocument = doc
       totalPages = doc.numPages
-
-      // Render all pages
-      if (canvasContainer) {
-        canvasContainer.innerHTML = ''
-      }
-
-      for (let i = 1; i <= doc.numPages; i++) {
-        const page = await doc.getPage(i)
-        const naturalViewport = page.getViewport({ scale: 1 })
-        const viewerWidth = canvasContainer?.parentElement?.clientWidth ?? 0
-        const availableWidth = Math.max(0, viewerWidth - 48)
-        const fitScale =
-          availableWidth > 0 ? Math.min(1.5, availableWidth / naturalViewport.width) : 1.5
-        const viewport = page.getViewport({ scale: fitScale * zoom })
-
-        const pageContainer = document.createElement('div')
-        pageContainer.className = 'pdf-page'
-        pageContainer.dataset.page = String(i)
-        pageContainer.style.width = `${viewport.width}px`
-        pageContainer.style.height = `${viewport.height}px`
-        pageContainer.style.setProperty('--total-scale-factor', String(viewport.scale))
-        pageContainer.style.setProperty('--scale-round-x', '1px')
-        pageContainer.style.setProperty('--scale-round-y', '1px')
-
-        const canvas = document.createElement('canvas')
-        canvas.width = viewport.width
-        canvas.height = viewport.height
-        canvas.className = 'pdf-page-canvas'
-
-        const textLayerContainer = document.createElement('div')
-        textLayerContainer.className = 'textLayer'
-        textLayerContainer.dataset.page = String(i)
-        textLayerContainer.setAttribute('aria-label', `Selectable text for page ${i}`)
-
-        pageContainer.append(canvas, textLayerContainer)
-        canvasContainer?.appendChild(pageContainer)
-
-        const ctx = canvas.getContext('2d')
-        if (ctx) {
-          await page.render({ canvasContext: ctx, viewport }).promise
-        }
-
-        try {
-          const textContent = await page.getTextContent({
-            includeMarkedContent: true,
-            disableNormalization: false
-          })
-          const textLayer = new pdfjsLib.TextLayer({
-            textContentSource: textContent,
-            container: textLayerContainer,
-            viewport
-          })
-          await textLayer.render()
-        } catch {
-          // Keep the rendered page usable when a malformed PDF has no extractable text layer.
-          textLayerContainer.remove()
-        }
-      }
+      currentPage = Math.max(1, Math.min(currentPage, doc.numPages || 1))
+      await renderPdf(doc, generation)
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err)
+      if (generation === loadGeneration) {
+        error = err instanceof Error ? err.message : String(err)
+      }
     } finally {
-      loading = false
+      if (generation === loadGeneration) loading = false
     }
   }
 
@@ -134,21 +193,232 @@
     }
   }
 
-  function goToPage(page: number) {
+  function goToPage(page: number, smooth = true) {
     const target = Math.max(1, Math.min(totalPages, page))
     currentPage = target
     const pageElement = canvasContainer?.querySelector(`.pdf-page[data-page="${target}"]`)
-    pageElement?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    pageElement?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
+  }
+
+  async function setZoom(nextZoom: number): Promise<void> {
+    if (!pdfDocument || rendering) return
+    const pageToRestore = currentPage
+    zoom = nextZoom
+    rendering = true
+    const generation = loadGeneration
+    try {
+      await renderPdf(pdfDocument, generation)
+      goToPage(pageToRestore, false)
+    } catch (err) {
+      operationError = err instanceof Error ? err.message : String(err)
+    } finally {
+      rendering = false
+    }
   }
 
   function zoomIn() {
-    zoom = Math.min(3.0, zoom + 0.25)
-    loadPdf()
+    void setZoom(Math.min(3.0, zoom + 0.25))
   }
 
   function zoomOut() {
-    zoom = Math.max(0.5, zoom - 0.25)
-    loadPdf()
+    void setZoom(Math.max(0.5, zoom - 0.25))
+  }
+
+  function canvasThumbnail(canvas: HTMLCanvasElement | undefined): string | null {
+    if (!canvas) return null
+    try {
+      const thumbnail = document.createElement('canvas')
+      const width = 120
+      const scale = width / canvas.width
+      thumbnail.width = width
+      thumbnail.height = Math.max(1, Math.round(canvas.height * scale))
+      const context = thumbnail.getContext('2d')
+      if (!context) return null
+      context.drawImage(canvas, 0, 0, thumbnail.width, thumbnail.height)
+      return thumbnail.toDataURL('image/jpeg', 0.72)
+    } catch {
+      return null
+    }
+  }
+
+  async function pageThumbnail(page: PDFPageProxy): Promise<string | null> {
+    try {
+      const natural = page.getViewport({ scale: 1 })
+      const viewport = page.getViewport({ scale: Math.min(0.4, 120 / natural.width) })
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.ceil(viewport.width))
+      canvas.height = Math.max(1, Math.ceil(viewport.height))
+      const context = canvas.getContext('2d')
+      if (!context) return null
+      await page.render({ canvasContext: context, viewport }).promise
+      return canvas.toDataURL('image/jpeg', 0.72)
+    } catch {
+      return null
+    }
+  }
+
+  function openOrganizer(): void {
+    const canvases = canvasContainer?.querySelectorAll<HTMLCanvasElement>('.pdf-page-canvas')
+    organizerSources = [{ id: CURRENT_SOURCE_ID, name: sourceName, data: null }]
+    organizerPages = Array.from({ length: totalPages }, (_, pageIndex) => ({
+      id: `${CURRENT_SOURCE_ID}:${pageIndex}`,
+      sourceId: CURRENT_SOURCE_ID,
+      sourceName,
+      pageIndex,
+      thumbnailUrl: canvasThumbnail(canvases?.[pageIndex])
+    }))
+    selectedPageIds = new Set(organizerPages.map((page) => page.id))
+    operationError = null
+    organizerOpen = true
+  }
+
+  function closeOrganizer(): void {
+    if (addingPdfs || creatingPdf) return
+    organizerOpen = false
+    organizerPages = []
+    organizerSources = []
+    selectedPageIds = new Set()
+  }
+
+  async function addPdfs(): Promise<void> {
+    if (addingPdfs) return
+    addingPdfs = true
+    operationError = null
+    try {
+      const pickedFiles = await window.api.pickPdfFiles()
+      if (pickedFiles.length === 0) return
+      const pdfjsLib = await import('pdfjs-dist')
+      const newSources: PdfOrganizerSource[] = []
+      const newPages: PdfOrganizerPage[] = []
+
+      for (const picked of pickedFiles) {
+        const data = Uint8Array.from(picked.data)
+        const sourceId = `added-pdf-${++sourceSequence}`
+        const doc = await pdfjsLib.getDocument({ data: data.slice() }).promise
+        try {
+          newSources.push({ id: sourceId, name: picked.name, data })
+          for (let pageIndex = 0; pageIndex < doc.numPages; pageIndex++) {
+            const page = await doc.getPage(pageIndex + 1)
+            newPages.push({
+              id: `${sourceId}:${pageIndex}`,
+              sourceId,
+              sourceName: picked.name,
+              pageIndex,
+              thumbnailUrl: await pageThumbnail(page)
+            })
+          }
+        } finally {
+          void doc.destroy()
+        }
+      }
+
+      organizerSources = [...organizerSources, ...newSources]
+      organizerPages = [...organizerPages, ...newPages]
+      selectedPageIds = new Set([...selectedPageIds, ...newPages.map((page) => page.id)])
+    } catch (err) {
+      operationError = err instanceof Error ? err.message : String(err)
+    } finally {
+      addingPdfs = false
+    }
+  }
+
+  function togglePage(id: string): void {
+    const next = new Set(selectedPageIds)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    selectedPageIds = next
+  }
+
+  function selectAllPages(): void {
+    selectedPageIds = new Set(organizerPages.map((page) => page.id))
+  }
+
+  function clearSelectedPages(): void {
+    selectedPageIds = new Set()
+  }
+
+  function movePage(id: string, direction: -1 | 1): void {
+    const from = organizerPages.findIndex((page) => page.id === id)
+    const to = from + direction
+    if (from < 0 || to < 0 || to >= organizerPages.length) return
+    const next = [...organizerPages]
+    const [page] = next.splice(from, 1)
+    next.splice(to, 0, page)
+    organizerPages = next
+  }
+
+  function reorderPage(sourceId: string, targetId: string): void {
+    const from = organizerPages.findIndex((page) => page.id === sourceId)
+    const to = organizerPages.findIndex((page) => page.id === targetId)
+    if (from < 0 || to < 0 || from === to) return
+    const next = [...organizerPages]
+    const [page] = next.splice(from, 1)
+    next.splice(to, 0, page)
+    organizerPages = next
+  }
+
+  async function savePages(
+    pages: PdfOrganizerPage[],
+    sources: PdfOrganizerSource[],
+    defaultName: string
+  ): Promise<void> {
+    if (!pdfDocument || pages.length === 0 || creatingPdf) return
+    operationError = null
+    operationNotice = null
+    creatingPdf = true
+    try {
+      const confirmed = await window.api.showConfirmation({
+        title: 'Save a modified PDF?',
+        message: PDF_EDIT_WARNING,
+        confirmLabel: 'Continue to Save As',
+        cancelLabel: 'Cancel',
+        tone: 'danger'
+      })
+      if (!confirmed) return
+
+      const output = await pdfDocument.extractPages(buildPdfExtractionPlan(pages, sources))
+      const result = await window.api.exportSave({
+        defaultName,
+        content: output,
+        filters: [{ name: 'PDF', extensions: ['pdf'] }]
+      })
+      if (result.saved) {
+        operationNotice = 'PDF saved'
+        organizerOpen = false
+        organizerPages = []
+        organizerSources = []
+        selectedPageIds = new Set()
+      }
+    } catch (err) {
+      operationError = err instanceof Error ? err.message : String(err)
+    } finally {
+      creatingPdf = false
+    }
+  }
+
+  function saveCurrentPage(): void {
+    const page: PdfOrganizerPage = {
+      id: `${CURRENT_SOURCE_ID}:${currentPage - 1}`,
+      sourceId: CURRENT_SOURCE_ID,
+      sourceName,
+      pageIndex: currentPage - 1,
+      thumbnailUrl: null
+    }
+    void savePages(
+      [page],
+      [{ id: CURRENT_SOURCE_ID, name: sourceName, data: null }],
+      defaultSavePath(pdfOutputName(sourceName, [page], false))
+    )
+  }
+
+  function saveOrganizerSelection(): void {
+    const selected = organizerPages.filter((page) => selectedPageIds.has(page.id))
+    const hasAddedPdfs = selected.some((page) => page.sourceId !== CURRENT_SOURCE_ID)
+    void savePages(
+      selected,
+      organizerSources,
+      defaultSavePath(pdfOutputName(sourceName, selected, hasAddedPdfs))
+    )
   }
 
   function openInDefaultApp(): void {
@@ -168,6 +438,12 @@
     void sourceUrl
     void externalId
     loadPdf()
+  })
+
+  onDestroy(() => {
+    loadGeneration++
+    renderGeneration++
+    void pdfDocument?.destroy()
   })
 </script>
 
@@ -217,8 +493,35 @@
         <button class="tool-btn" onclick={zoomIn} title="Zoom in">
           <span class="material-symbols-outlined">add</span>
         </button>
+        <div class="separator"></div>
+        <button
+          class="tool-btn action-button"
+          onclick={saveCurrentPage}
+          disabled={creatingPdf}
+          title="Save current PDF page to a new file"
+          aria-label="Save PDF page to"
+        >
+          <span class="material-symbols-outlined">save_as</span>
+          <span>Save PDF Page To…</span>
+        </button>
+        <button
+          class="tool-btn action-button"
+          onclick={openOrganizer}
+          disabled={creatingPdf}
+          title="Select, reorder, or merge PDF pages and save to a new file"
+          aria-label="Save PDF pages or merge"
+        >
+          <span class="material-symbols-outlined">dashboard_customize</span>
+          <span>Save PDF Pages / Merge…</span>
+        </button>
       {/if}
       <div class="toolbar-spacer"></div>
+      {#if operationNotice}
+        <span class="operation-notice" aria-live="polite">{operationNotice}</span>
+      {/if}
+      {#if operationError}
+        <span class="operation-error" role="alert" title={operationError}>{operationError}</span>
+      {/if}
       <button
         class="tool-btn"
         onclick={openInDefaultApp}
@@ -230,6 +533,24 @@
     </div>
   {/if}
 </div>
+
+{#if organizerOpen}
+  <PdfPageOrganizer
+    pages={organizerPages}
+    selectedIds={selectedPageIds}
+    busy={creatingPdf}
+    adding={addingPdfs}
+    error={operationError}
+    onclose={closeOrganizer}
+    onadd={() => void addPdfs()}
+    ontoggle={togglePage}
+    onselectall={selectAllPages}
+    onclear={clearSelectedPages}
+    onmove={movePage}
+    onreorder={reorderPage}
+    onsave={saveOrganizerSelection}
+  />
+{/if}
 
 <style>
   .pdf-viewer {
@@ -321,6 +642,9 @@
 
   .canvas-container :global(.textLayer ::selection) {
     background: color-mix(in srgb, var(--color-primary, #00e5ff), transparent 65%);
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    text-shadow: none;
   }
 
   .canvas-container :global(.textLayer br::selection) {
@@ -409,6 +733,12 @@
     font-size: 18px;
   }
 
+  .action-button {
+    gap: 5px;
+    padding-inline: 8px;
+    font-size: 11px;
+  }
+
   .page-info,
   .zoom-level {
     font-size: 12px;
@@ -427,6 +757,23 @@
 
   .toolbar-spacer {
     flex: 1;
+  }
+
+  .operation-notice,
+  .operation-error {
+    max-width: 240px;
+    overflow: hidden;
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .operation-notice {
+    color: var(--color-success, #22c55e);
+  }
+
+  .operation-error {
+    color: var(--color-error, #ef4444);
   }
 
   @media (prefers-reduced-motion: reduce) {

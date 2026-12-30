@@ -218,6 +218,12 @@ export interface ExportResult {
   path?: string
 }
 
+/** One PDF selected through the native merge-file picker. */
+export interface PickedPdfFile {
+  name: string
+  data: Uint8Array
+}
+
 /** Options for the search command. */
 export interface SearchOptions {
   limit?: number
@@ -928,6 +934,7 @@ export interface MdvdbApi {
   // Export (phase 43) — native save dialog, writes outside collection bounds
   exportSave(request: ExportSaveRequest): Promise<ExportResult>
   exportPdf(request: ExportPdfRequest): Promise<ExportResult>
+  pickPdfFiles(): Promise<PickedPdfFile[]>
 
   // CLI detection & installation
   detectCli(): Promise<CliDetectResult>

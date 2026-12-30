@@ -184,7 +184,9 @@
         <div class="content-region" role="main" aria-label="Asset preview">
           {#if assetTab.origin === 'external' && assetTab.mimeCategory === 'pdf'}
             <PdfViewer
+              filePath={assetTab.filePath}
               sourceUrl={assetTab.externalUrl ?? undefined}
+              sourcePath={assetTab.externalPath ?? undefined}
               externalId={assetTab.externalId ?? undefined}
             />
           {:else if assetTab.origin === 'external' && assetTab.mimeCategory === 'video'}

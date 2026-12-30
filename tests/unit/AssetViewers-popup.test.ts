@@ -40,7 +40,10 @@ const mockApi = {
   openPath: vi.fn(),
   openExternalFile: vi.fn(),
   writeToClipboard: vi.fn(),
-  showConfirmation: vi.fn()
+  showConfirmation: vi.fn(),
+  showMessage: vi.fn(),
+  pickPdfFiles: vi.fn(),
+  exportSave: vi.fn()
 }
 Object.defineProperty(window, 'api', { value: mockApi, writable: true })
 
@@ -52,6 +55,7 @@ import { activeCollectionId, collections } from '@renderer/stores/collections'
 describe('asset viewers in popup windows', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    pdfMocks.getDocument.mockReset()
     pdfMocks.textLayerOptions.length = 0
     collections.set([])
     activeCollectionId.set(null)
@@ -68,8 +72,12 @@ describe('asset viewers in popup windows', () => {
     mockApi.openPath.mockResolvedValue(undefined)
     mockApi.openExternalFile.mockResolvedValue(undefined)
     mockApi.writeToClipboard.mockResolvedValue(undefined)
+    mockApi.showConfirmation.mockResolvedValue(true)
+    mockApi.showMessage.mockResolvedValue(undefined)
+    mockApi.pickPdfFiles.mockResolvedValue([])
+    mockApi.exportSave.mockResolvedValue({ saved: true, path: '/exports/result.pdf' })
     pdfMocks.getDocument.mockReturnValue({
-      promise: Promise.resolve({ numPages: 0 })
+      promise: Promise.resolve({ numPages: 0, destroy: vi.fn() })
     })
   })
 
@@ -126,7 +134,8 @@ describe('asset viewers in popup windows', () => {
           getViewport: vi.fn().mockReturnValue(viewport),
           getTextContent,
           render: renderPage
-        })
+        }),
+        destroy: vi.fn()
       })
     })
 
@@ -152,14 +161,158 @@ describe('asset viewers in popup windows', () => {
     expect(screen.getByLabelText('Selectable text for page 1')).toBeTruthy()
   })
 
+  it('extracts the current page through PDF.js after showing the preservation warning', async () => {
+    const viewport = { width: 612, height: 792, scale: 1, rotation: 0 }
+    const extractPages = vi.fn().mockResolvedValue(Uint8Array.from([37, 80, 68, 70]))
+    pdfMocks.getDocument.mockReturnValue({
+      promise: Promise.resolve({
+        numPages: 1,
+        getPage: vi.fn().mockResolvedValue({
+          getViewport: vi.fn().mockReturnValue(viewport),
+          getTextContent: vi.fn().mockResolvedValue({ items: [], styles: {} }),
+          render: vi.fn().mockReturnValue({ promise: Promise.resolve() })
+        }),
+        extractPages,
+        destroy: vi.fn()
+      })
+    })
+
+    render(PdfViewer, {
+      props: { filePath: 'documents/spec.pdf', collectionPath: '/vault' }
+    })
+    expect((await screen.findByRole('button', { name: 'Save PDF page to' })).textContent).toContain(
+      'Save PDF Page To…'
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Save PDF page to' }))
+
+    await waitFor(() => expect(mockApi.showConfirmation).toHaveBeenCalledOnce())
+    expect(mockApi.showConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Save a modified PDF?',
+        message: expect.stringMatching(/digital signatures.*interactive forms.*outlines/s),
+        confirmLabel: 'Continue to Save As'
+      })
+    )
+    await waitFor(() => expect(extractPages).toHaveBeenCalledOnce())
+    expect(extractPages).toHaveBeenCalledWith([
+      { document: null, includePages: [0], pageIndices: [0] }
+    ])
+    expect(mockApi.exportSave).toHaveBeenCalledWith({
+      defaultName: '/vault/documents/spec-page-1.pdf',
+      content: Uint8Array.from([37, 80, 68, 70]),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    })
+  })
+
+  it('does not generate a PDF when the preservation warning is declined', async () => {
+    mockApi.showConfirmation.mockResolvedValue(false)
+    const viewport = { width: 612, height: 792, scale: 1, rotation: 0 }
+    const extractPages = vi.fn()
+    pdfMocks.getDocument.mockReturnValue({
+      promise: Promise.resolve({
+        numPages: 1,
+        getPage: vi.fn().mockResolvedValue({
+          getViewport: vi.fn().mockReturnValue(viewport),
+          getTextContent: vi.fn().mockResolvedValue({ items: [], styles: {} }),
+          render: vi.fn().mockReturnValue({ promise: Promise.resolve() })
+        }),
+        extractPages,
+        destroy: vi.fn()
+      })
+    })
+
+    render(PdfViewer, {
+      props: { filePath: 'documents/spec.pdf', collectionPath: '/vault' }
+    })
+    await fireEvent.click(await screen.findByRole('button', { name: 'Save PDF page to' }))
+    await waitFor(() => expect(mockApi.showConfirmation).toHaveBeenCalledOnce())
+    expect(extractPages).not.toHaveBeenCalled()
+    expect(mockApi.exportSave).not.toHaveBeenCalled()
+  })
+
+  it('appends picked PDF pages and saves a combined document', async () => {
+    const toDataUrl = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue('data:image/jpeg;base64,thumb')
+    const viewport = { width: 612, height: 792, scale: 1, rotation: 0 }
+    const page = {
+      getViewport: vi.fn().mockReturnValue(viewport),
+      getTextContent: vi.fn().mockResolvedValue({ items: [], styles: {} }),
+      render: vi.fn().mockReturnValue({ promise: Promise.resolve() })
+    }
+    const extractPages = vi.fn().mockResolvedValue(Uint8Array.from([1, 2, 3]))
+    const currentDocument = {
+      numPages: 2,
+      getPage: vi.fn().mockResolvedValue(page),
+      extractPages,
+      destroy: vi.fn()
+    }
+    const addedDocument = {
+      numPages: 1,
+      getPage: vi.fn().mockResolvedValue(page),
+      destroy: vi.fn()
+    }
+    pdfMocks.getDocument
+      .mockReturnValueOnce({ promise: Promise.resolve(currentDocument) })
+      .mockReturnValueOnce({ promise: Promise.resolve(addedDocument) })
+    const addedData = Uint8Array.from([37, 80, 68, 70, 45, 50])
+    mockApi.pickPdfFiles.mockResolvedValue([{ name: 'appendix.pdf', data: addedData }])
+
+    render(PdfViewer, {
+      props: { filePath: 'documents/spec.pdf', collectionPath: '/vault' }
+    })
+    await fireEvent.click(await screen.findByRole('button', { name: 'Save PDF pages or merge' }))
+    expect(screen.getByRole('button', { name: 'Save PDF pages or merge' }).textContent).toContain(
+      'Save PDF Pages / Merge…'
+    )
+    expect(screen.getByRole('dialog', { name: 'Save PDF pages' })).toBeTruthy()
+    expect(
+      screen.getByText(/Creating a modified PDF can invalidate digital signatures/)
+    ).toBeTruthy()
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add PDFs to merge' }))
+    await screen.findByText('appendix.pdf')
+    await fireEvent.click(screen.getByRole('button', { name: 'Move appendix.pdf page 1 earlier' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save 3 Pages To…' }))
+
+    await waitFor(() => expect(extractPages).toHaveBeenCalledOnce())
+    const plan = extractPages.mock.calls[0]?.[0] as Array<{
+      document: Uint8Array | null
+      includePages: number[]
+      pageIndices: number[]
+    }>
+    expect(plan[0]).toEqual({ document: null, includePages: [0, 1], pageIndices: [0, 2] })
+    expect(plan[1].includePages).toEqual([0])
+    expect(plan[1].pageIndices).toEqual([1])
+    expect([...plan[1].document!]).toEqual([...addedData])
+    expect(mockApi.exportSave).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultName: '/vault/documents/spec-merged.pdf' })
+    )
+    toDataUrl.mockRestore()
+  })
+
   it('loads an external PDF object URL and opens its exact grant', async () => {
     const fetchPdf = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(new Response(new Uint8Array([37, 80, 68, 70])))
+    const viewport = { width: 612, height: 792, scale: 1, rotation: 0 }
+    pdfMocks.getDocument.mockReturnValue({
+      promise: Promise.resolve({
+        numPages: 1,
+        getPage: vi.fn().mockResolvedValue({
+          getViewport: vi.fn().mockReturnValue(viewport),
+          getTextContent: vi.fn().mockResolvedValue({ items: [], styles: {} }),
+          render: vi.fn().mockReturnValue({ promise: Promise.resolve() })
+        }),
+        extractPages: vi.fn().mockResolvedValue(Uint8Array.from([37, 80, 68, 70])),
+        destroy: vi.fn()
+      })
+    })
 
     render(PdfViewer, {
       props: {
         sourceUrl: 'blob:external-pdf',
+        sourcePath: '/outside/spec.pdf',
         externalId: 'grant-pdf'
       }
     })
@@ -171,8 +324,14 @@ describe('asset viewers in popup windows', () => {
     expect(mockApi.readBinary).not.toHaveBeenCalled()
     expect(screen.getByLabelText('External PDF preview')).toBeTruthy()
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }))
+    await fireEvent.click(await screen.findByRole('button', { name: 'Open in Default App' }))
     expect(mockApi.openExternalFile).toHaveBeenCalledWith('grant-pdf')
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Save PDF page to' }))
+    await waitFor(() => expect(mockApi.exportSave).toHaveBeenCalledOnce())
+    expect(mockApi.exportSave).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultName: '/outside/spec-page-1.pdf' })
+    )
     fetchPdf.mockRestore()
   })
 

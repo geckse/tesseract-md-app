@@ -434,6 +434,7 @@ const api: MdvdbApi = {
   // Export (phase 43) — native save dialog, outside collection bounds
   exportSave: (request) => invokeBinaryExport(request),
   exportPdf: (request) => invoke('export:pdf', request),
+  pickPdfFiles: () => invoke('pdf:pick-files'),
 
   // CLI detection & installation
   detectCli: () => invoke('cli:detect'),

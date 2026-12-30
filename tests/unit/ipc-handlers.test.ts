@@ -667,6 +667,7 @@ describe('registerIpcHandlers', () => {
     // Export via native save dialog (phase 43)
     expect(channels).toContain('export:save')
     expect(channels).toContain('export:pdf')
+    expect(channels).toContain('pdf:pick-files')
     // Dirty-close guard (data safety)
     expect(channels).toContain('app:confirm-close')
     expect(channels).toContain('app:cancel-close')
@@ -675,7 +676,7 @@ describe('registerIpcHandlers', () => {
     expect(channels).toContain('cli:cancel-ingest')
     expect(channels).toContain('activity-log:open-today')
     expect(channels).toContain('activity-log:read')
-    expect(channels).toHaveLength(176)
+    expect(channels).toHaveLength(177)
   })
 })
 

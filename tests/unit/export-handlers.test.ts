@@ -4,6 +4,7 @@ import vm from 'node:vm'
 const mockHandle = vi.fn()
 const mockOn = vi.fn()
 const mockShowSaveDialog = vi.fn()
+const mockShowOpenDialog = vi.fn()
 const mockLoadFile = vi.fn().mockResolvedValue(undefined)
 const mockPrintToPDF = vi.fn().mockResolvedValue(Buffer.from('%PDF-fake'))
 const mockDestroy = vi.fn()
@@ -17,7 +18,8 @@ vi.mock('electron', () => ({
     on: (...args: unknown[]) => mockOn(...args)
   },
   dialog: {
-    showSaveDialog: (...args: unknown[]) => mockShowSaveDialog(...args)
+    showSaveDialog: (...args: unknown[]) => mockShowSaveDialog(...args),
+    showOpenDialog: (...args: unknown[]) => mockShowOpenDialog(...args)
   },
   BrowserWindow: Object.assign(
     vi.fn().mockImplementation(() => ({
@@ -31,12 +33,16 @@ vi.mock('electron', () => ({
 
 const mockWriteFile = vi.fn().mockResolvedValue(undefined)
 const mockUnlink = vi.fn().mockResolvedValue(undefined)
+const mockLstat = vi.fn()
+const mockReadFile = vi.fn()
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
   const promises = {
     ...actual.promises,
     writeFile: (...args: unknown[]) => mockWriteFile(...args),
-    unlink: (...args: unknown[]) => mockUnlink(...args)
+    unlink: (...args: unknown[]) => mockUnlink(...args),
+    lstat: (...args: unknown[]) => mockLstat(...args),
+    readFile: (...args: unknown[]) => mockReadFile(...args)
   }
   return { ...actual, promises, default: { ...actual, promises } }
 })
@@ -86,6 +92,58 @@ describe('export IPC handlers', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockPrintToPDF.mockResolvedValue(Buffer.from('%PDF-fake'))
+    mockLstat.mockResolvedValue({
+      size: 9,
+      isFile: () => true,
+      isSymbolicLink: () => false
+    })
+    mockReadFile.mockResolvedValue(Buffer.from('%PDF-file'))
+  })
+
+  describe('pdf:pick-files', () => {
+    it('returns no bytes when the native picker is canceled', async () => {
+      mockShowOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] })
+      const result = await getHandler('pdf:pick-files')(fakeEvent)
+      expect(result).toEqual([])
+      expect(mockReadFile).not.toHaveBeenCalled()
+    })
+
+    it('reads only the PDF paths selected by the native picker', async () => {
+      mockShowOpenDialog.mockResolvedValue({
+        canceled: false,
+        filePaths: ['/outside/appendix.pdf', '/outside/scans.PDF']
+      })
+      mockReadFile
+        .mockResolvedValueOnce(Buffer.from([37, 80, 68, 70, 1]))
+        .mockResolvedValueOnce(Buffer.from([37, 80, 68, 70, 2]))
+
+      const result = (await getHandler('pdf:pick-files')(fakeEvent)) as Array<{
+        name: string
+        data: Uint8Array
+      }>
+
+      expect(mockShowOpenDialog).toHaveBeenCalledWith({
+        title: 'Choose PDFs to merge',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'PDF', extensions: ['pdf'] }]
+      })
+      expect(result.map((file) => file.name)).toEqual(['appendix.pdf', 'scans.PDF'])
+      expect([...result[0].data]).toEqual([37, 80, 68, 70, 1])
+      expect([...result[1].data]).toEqual([37, 80, 68, 70, 2])
+    })
+
+    it('rejects non-PDF selections before reading them', async () => {
+      mockShowOpenDialog.mockResolvedValue({
+        canceled: false,
+        filePaths: ['/outside/not-a-pdf.txt']
+      })
+      const result = (await getHandler('pdf:pick-files')(fakeEvent)) as {
+        error?: boolean
+        message?: string
+      }
+      expect(result).toMatchObject({ error: true, message: 'Only PDF files can be merged' })
+      expect(mockReadFile).not.toHaveBeenCalled()
+    })
   })
 
   describe('export:save', () => {

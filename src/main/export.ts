@@ -14,7 +14,12 @@ import { promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { SerializedError } from './errors'
-import type { ExportSaveRequest, ExportPdfRequest, ExportResult } from '../preload/api'
+import type {
+  ExportSaveRequest,
+  ExportPdfRequest,
+  ExportResult,
+  PickedPdfFile
+} from '../preload/api'
 
 /** Text/HTML is structured-cloned over invoke, so keep its original tight cap. */
 const MAX_TEXT_EXPORT_BYTES = 10 * 1024 * 1024
@@ -187,6 +192,40 @@ async function renderHtmlToPdf(html: string): Promise<Buffer> {
 
 /** Register text, deferred-binary, and PDF export channels. */
 export function registerExportHandlers(): void {
+  ipcMain.handle('pdf:pick-files', (event) =>
+    wrap<PickedPdfFile[]>(async () => {
+      const options: Electron.OpenDialogOptions = {
+        title: 'Choose PDFs to merge',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'PDF', extensions: ['pdf'] }]
+      }
+      const win = ownerWindow(event.sender)
+      const result = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options)
+      if (result.canceled || result.filePaths.length === 0) return []
+
+      const files: PickedPdfFile[] = []
+      let totalBytes = 0
+      for (const filePath of result.filePaths) {
+        if (path.extname(filePath).toLowerCase() !== '.pdf') {
+          throw new Error('Only PDF files can be merged')
+        }
+        const metadata = await fs.lstat(filePath)
+        if (!metadata.isFile() || metadata.isSymbolicLink()) {
+          throw new Error('The selected PDF is not a regular file')
+        }
+        totalBytes += metadata.size
+        if (totalBytes > MAX_BINARY_EXPORT_BYTES) {
+          throw new Error('Selected PDFs are too large (over 256MB total)')
+        }
+        const data = await fs.readFile(filePath)
+        files.push({ name: path.basename(filePath), data: Uint8Array.from(data) })
+      }
+      return files
+    })
+  )
+
   ipcMain.on('export:save-binary', (event, metadata: unknown) => {
     const port = event.ports[0]
     if (!port) return
