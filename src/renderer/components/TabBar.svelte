@@ -116,6 +116,9 @@
     // duplicate handling when split panes are active.
     if (workspace.paneOrder[0] === paneId) {
       window.api.onTabAttach(handleTabAttach)
+      void (window.api.takePendingTabTransfers?.() ?? Promise.resolve([])).then((pending) => {
+        for (const tab of pending) handleTabAttach(tab)
+      })
     }
   })
 

@@ -524,6 +524,7 @@ const api: MdvdbApi = {
   removeTabAttachListener: () => {
     ipcRenderer.removeAllListeners('tab:attach')
   },
+  takePendingTabTransfers: () => invoke('tab:take-pending'),
 
   // Cross-window file sync
   onFileSavedExternally: (callback) => {

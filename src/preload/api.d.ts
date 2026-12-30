@@ -1008,6 +1008,7 @@ export interface MdvdbApi {
   detachTab(tabData: TabTransferData): Promise<void>
   onTabAttach(callback: (data: TabTransferData) => void): void
   removeTabAttachListener(): void
+  takePendingTabTransfers(): Promise<TabTransferData[]>
 
   // Cross-window file sync
   onFileSavedExternally(callback: (data: { path: string; content: string }) => void): void

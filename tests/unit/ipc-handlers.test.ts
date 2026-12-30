@@ -357,7 +357,18 @@ function createMockWindowManager() {
   const mockCancelAppQuit = vi.fn()
   const mockClearCloseTimer = vi.fn()
   const mockIsPopup = vi.fn().mockReturnValue(false)
+  const mockIsStandalone = vi.fn().mockReturnValue(false)
   const mockSetWindowCollectionId = vi.fn()
+  const mockGetWindowCollectionId = vi.fn().mockReturnValue('collection-1')
+  const transferTarget = {
+    isDestroyed: () => false,
+    isMinimized: () => false,
+    show: vi.fn(),
+    focus: vi.fn(),
+    webContents: { id: 77 }
+  }
+  const mockQueueTabTransfer = vi.fn().mockReturnValue(transferTarget)
+  const mockTakePendingTabTransfers = vi.fn().mockReturnValue([])
   const mockGetStandaloneFilePath = vi.fn()
   const mockGrantExternalFile = vi.fn().mockReturnValue('external-grant')
   const mockGetExternalFilePath = vi.fn()
@@ -375,7 +386,11 @@ function createMockWindowManager() {
     cancelAppQuit: mockCancelAppQuit,
     clearCloseTimer: mockClearCloseTimer,
     isPopup: mockIsPopup,
+    isStandalone: mockIsStandalone,
     setWindowCollectionId: mockSetWindowCollectionId,
+    getWindowCollectionId: mockGetWindowCollectionId,
+    queueTabTransfer: mockQueueTabTransfer,
+    takePendingTabTransfers: mockTakePendingTabTransfers,
     getStandaloneFilePath: (...args: unknown[]) => mockGetStandaloneFilePath(...args),
     grantExternalFile: (...args: unknown[]) => mockGrantExternalFile(...args),
     getExternalFilePath: (...args: unknown[]) => mockGetExternalFilePath(...args),
@@ -395,7 +410,11 @@ function createMockWindowManager() {
     mockCancelAppQuit,
     mockClearCloseTimer,
     mockIsPopup,
+    mockIsStandalone,
     mockSetWindowCollectionId,
+    mockGetWindowCollectionId,
+    mockQueueTabTransfer,
+    mockTakePendingTabTransfers,
     mockGetStandaloneFilePath,
     mockGrantExternalFile,
     mockGetExternalFilePath,
@@ -606,6 +625,7 @@ describe('registerIpcHandlers', () => {
     expect(channels).toContain('window:new')
     expect(channels).toContain('tab:detach')
     expect(channels).toContain('tab:attach')
+    expect(channels).toContain('tab:take-pending')
     expect(channels).toContain('session:save')
     expect(channels).toContain('session:get')
     expect(channels).toContain('store:get-zoom-level')
@@ -676,7 +696,7 @@ describe('registerIpcHandlers', () => {
     expect(channels).toContain('cli:cancel-ingest')
     expect(channels).toContain('activity-log:open-today')
     expect(channels).toContain('activity-log:read')
-    expect(channels).toHaveLength(177)
+    expect(channels).toHaveLength(178)
   })
 })
 
@@ -3162,6 +3182,24 @@ describe('Collection IPC handlers', () => {
       )
       expect(mockReadFile).not.toHaveBeenCalled()
     })
+
+    it('keeps popup reads bound to the popup originating collection', async () => {
+      mockGetCollections.mockReturnValue([
+        { id: 'a', name: 'A', path: '/a' },
+        { id: 'b', name: 'B', path: '/b' }
+      ])
+      const { wm, mockIsPopup, mockGetWindowCollectionId } = createMockWindowManager()
+      mockIsPopup.mockReturnValue(true)
+      mockGetWindowCollectionId.mockReturnValue('a')
+      registerIpcHandlers(wm)
+      const registration = mockHandle.mock.calls.find(
+        (call: unknown[]) => call[0] === 'fs:read-file'
+      )
+      const handler = registration?.[1] as (...args: unknown[]) => Promise<unknown>
+
+      await expect(handler(fakeEvent, '/b/note.md')).resolves.toMatchObject({ error: true })
+      expect(mockReadFile).not.toHaveBeenCalled()
+    })
   })
 
   describe('fs:write-file', () => {
@@ -4389,7 +4427,8 @@ describe('Close guard & titlebar overlay IPC handlers', () => {
   })
 
   it('popup:pop-back bypasses the dirty-close guard when closing the popup', async () => {
-    const { wm, mockConfirmClose, mockGetAllWindows } = createMockWindowManager()
+    const { wm, mockConfirmClose, mockGetAllWindows, mockQueueTabTransfer } =
+      createMockWindowManager()
     mockGetAllWindows.mockReturnValue([])
     const senderWin = { isDestroyed: () => false, webContents: { id: 9 } }
     mockFromWebContents.mockReturnValue(senderWin)
@@ -4397,7 +4436,22 @@ describe('Close guard & titlebar overlay IPC handlers', () => {
 
     await handler({ sender: { id: 9 } }, { kind: 'graph' })
 
+    expect(mockQueueTabTransfer).toHaveBeenCalledWith('collection-1', { kind: 'graph' })
     // The transferred tab was already handed off — closing must not re-prompt.
     expect(mockConfirmClose).toHaveBeenCalledWith(9)
+  })
+
+  it('keeps a dirty popup open when its collection transfer cannot be queued', async () => {
+    const { wm, mockConfirmClose, mockQueueTabTransfer } = createMockWindowManager()
+    mockQueueTabTransfer.mockImplementation(() => {
+      throw new Error('window creation failed')
+    })
+    mockFromWebContents.mockReturnValue({ isDestroyed: () => false, webContents: { id: 9 } })
+    const handler = getHandlerFor(wm, 'popup:pop-back')
+
+    await expect(handler({ sender: { id: 9 } }, { kind: 'document' })).resolves.toMatchObject({
+      error: true
+    })
+    expect(mockConfirmClose).not.toHaveBeenCalled()
   })
 })

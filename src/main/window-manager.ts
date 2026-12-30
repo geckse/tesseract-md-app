@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path'
 import { is } from '@electron-toolkit/utils'
 import { getActiveCollection, initStore, setZoomLevel } from './store'
 import type { ImageEditDraft } from '../shared/image-edit'
+import type { TabTransferData } from '../preload/api'
 
 /**
  * Native window background matching the renderer's `--color-bg` token,
@@ -143,6 +144,9 @@ export class WindowManager {
 
   /** Collection documents waiting for a full renderer to finish loading. */
   private pendingCollectionDocuments: Map<number, CollectionDocumentRequest[]> = new Map()
+
+  /** Tab transfers waiting for a newly-created collection window to mount its TabBar. */
+  private pendingTabTransfers: Map<number, TabTransferData[]> = new Map()
 
   /** Per-window active collection overrides (absent means use the persisted default). */
   private windowCollections: Map<number, string | null> = new Map()
@@ -343,6 +347,7 @@ export class WindowManager {
       this.externalFiles.delete(id)
       this.loadedMainWindows.delete(id)
       this.pendingCollectionDocuments.delete(id)
+      this.pendingTabTransfers.delete(id)
       this.forceClose.delete(id)
       this.windowCollections.delete(id)
       this.clearCloseTimer(id)
@@ -639,6 +644,37 @@ export class WindowManager {
     return target
   }
 
+  /** Queue a transferred tab for a main window bound to the requested collection. */
+  queueTabTransfer(collectionId: string, tab: TabTransferData): BrowserWindow {
+    let target: BrowserWindow | undefined
+    for (const [id] of this.windows) {
+      if (this.popups.has(id) || this.windowCollections.get(id) !== collectionId) continue
+      target = this.getWindow(id)
+      if (target) break
+    }
+    if (!target) target = this.createWindow({ collectionId })
+
+    const id = target.webContents.id
+    if (this.loadedMainWindows.has(id)) {
+      target.webContents.send('tab:attach', tab)
+    } else {
+      const pending = this.pendingTabTransfers.get(id) ?? []
+      pending.push(tab)
+      this.pendingTabTransfers.set(id, pending)
+    }
+    if (target.isMinimized()) target.restore()
+    target.show()
+    target.focus()
+    return target
+  }
+
+  /** Consume transfers after the target renderer has installed its attach listener. */
+  takePendingTabTransfers(webContentsId: number): TabTransferData[] {
+    const pending = this.pendingTabTransfers.get(webContentsId) ?? []
+    this.pendingTabTransfers.delete(webContentsId)
+    return pending
+  }
+
   private flushPendingCollectionDocuments(webContentsId: number): void {
     const pending = this.pendingCollectionDocuments.get(webContentsId)
     if (!pending || pending.length === 0) return
@@ -749,6 +785,7 @@ export class WindowManager {
       this.externalFiles.delete(id)
       this.loadedMainWindows.delete(id)
       this.pendingCollectionDocuments.delete(id)
+      this.pendingTabTransfers.delete(id)
       this.windowCollections.delete(id)
     }
     return undefined
@@ -780,6 +817,7 @@ export class WindowManager {
       this.externalFiles.delete(id)
       this.loadedMainWindows.delete(id)
       this.pendingCollectionDocuments.delete(id)
+      this.pendingTabTransfers.delete(id)
       this.windowCollections.delete(id)
     }
 
@@ -819,6 +857,7 @@ export class WindowManager {
       this.externalFiles.delete(id)
       this.loadedMainWindows.delete(id)
       this.pendingCollectionDocuments.delete(id)
+      this.pendingTabTransfers.delete(id)
       this.windowCollections.delete(id)
     }
   }
@@ -859,6 +898,7 @@ export class WindowManager {
       this.externalFiles.delete(id)
       this.loadedMainWindows.delete(id)
       this.pendingCollectionDocuments.delete(id)
+      this.pendingTabTransfers.delete(id)
       this.windowCollections.delete(id)
       return
     }

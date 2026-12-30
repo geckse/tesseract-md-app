@@ -612,6 +612,7 @@
   }
 
   .strip-btn {
+    -webkit-app-region: no-drag;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -641,6 +642,7 @@
   }
 
   .popup-save-btn {
+    -webkit-app-region: no-drag;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -687,6 +689,7 @@
   }
 
   .mode-btn {
+    -webkit-app-region: no-drag;
     padding: 1px 8px;
     font-size: 10px;
     font-weight: 500;

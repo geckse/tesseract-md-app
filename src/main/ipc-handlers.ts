@@ -1784,7 +1784,7 @@ export function registerIpcHandlers(windowManager: WindowManager, ptyManager?: P
   )
 
   // Collection-scoped file reading (with security validation)
-  ipcMain.handle('fs:read-file', (_event, absolutePath: string) =>
+  ipcMain.handle('fs:read-file', (event, absolutePath: string) =>
     wrapHandler(async () => {
       const { resolve, sep } = await import('node:path')
       const normalizedPath = resolve(absolutePath)
@@ -1794,6 +1794,16 @@ export function registerIpcHandlers(windowManager: WindowManager, ptyManager?: P
       )
       if (!isWithinCollection) {
         throw new Error('Access denied: path is not within a known collection')
+      }
+      if (windowManager.isPopup(event.sender.id) && !windowManager.isStandalone(event.sender.id)) {
+        const ownerId = windowManager.getWindowCollectionId(event.sender.id)
+        const owner = getCollections().find((candidate) => candidate.id === ownerId)
+        if (
+          !owner ||
+          !(normalizedPath === owner.path || normalizedPath.startsWith(owner.path + sep))
+        ) {
+          throw new Error('Access denied: popup path is outside its originating collection')
+        }
       }
       return fs.readFile(normalizedPath, 'utf-8')
     })
@@ -1810,6 +1820,11 @@ export function registerIpcHandlers(windowManager: WindowManager, ptyManager?: P
       )
       if (!collection) {
         throw new Error('Access denied: path is not within a known collection')
+      }
+      if (windowManager.isPopup(event.sender.id) && !windowManager.isStandalone(event.sender.id)) {
+        if (windowManager.getWindowCollectionId(event.sender.id) !== collection.id) {
+          throw new Error('Access denied: popup path is outside its originating collection')
+        }
       }
       await withSerializedFileWrite(normalizedPath, async () => {
         let cancelOwnWrite: (() => void) | null = null
@@ -3292,6 +3307,10 @@ export function registerIpcHandlers(windowManager: WindowManager, ptyManager?: P
     })
   )
 
+  ipcMain.handle('tab:take-pending', (event) =>
+    wrapHandler(async () => windowManager.takePendingTabTransfers(event.sender.id))
+  )
+
   // Popup windows
   //
   // popup:open: Create a new popup window from context menus or other triggers.
@@ -3363,14 +3382,12 @@ export function registerIpcHandlers(windowManager: WindowManager, ptyManager?: P
   // popup:pop-back: Send the popup's document back to the main window, then close the popup.
   ipcMain.handle('popup:pop-back', (event, tabData: TabTransferData) =>
     wrapHandler(async () => {
-      // Find a non-popup window to send the tab to
-      const allWindows = windowManager.getAllWindows()
       const senderWin = BrowserWindow.fromWebContents(event.sender)
-      const targetWin = allWindows.find(
-        (w) => w !== senderWin && !windowManager.isPopup(w.webContents.id)
-      )
+      const collectionId = windowManager.getWindowCollectionId(event.sender.id)
+      if (!senderWin || !collectionId) throw new Error('Popup has no originating collection')
 
-      if (targetWin && !targetWin.isDestroyed()) {
+      const targetWin = windowManager.queueTabTransfer(collectionId, tabData)
+      if (!targetWin.isDestroyed()) {
         // Terminals: transfer PTY ownership to the target BEFORE the popup
         // closes — otherwise disposeByWindow(popup) kills the shell mid-move.
         // The target's adopt rebinds again (idempotent) to fetch scrollback.
@@ -3381,14 +3398,12 @@ export function registerIpcHandlers(windowManager: WindowManager, ptyManager?: P
             // PTY already gone — the target respawns from shell+cwd
           }
         }
-        targetWin.webContents.send('tab:attach', tabData)
-        targetWin.focus()
       }
 
       // Close the popup. Bypass the dirty-close guard: the tab (including any
       // dirty content) was just transferred to the target window, so prompting
       // the popup renderer would be a false "unsaved changes" warning.
-      if (senderWin && !senderWin.isDestroyed()) {
+      if (!senderWin.isDestroyed()) {
         windowManager.confirmClose(senderWin.webContents.id)
       }
     })
