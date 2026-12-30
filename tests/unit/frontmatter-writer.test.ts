@@ -202,6 +202,16 @@ describe('applyFrontmatterPatch', () => {
     expect(frontmatter).toEqual({})
   })
 
+  it('adds a key to an explicit empty frontmatter map', () => {
+    const input = '---\n{}\n---\nBody\n'
+    const { content, frontmatter } = applyFrontmatterPatch(input, {
+      set: { budget_hours: 12 }
+    })
+
+    expect(content).toBe('---\nbudget_hours: 12\n---\nBody\n')
+    expect(frontmatter).toEqual({ budget_hours: 12 })
+  })
+
   it('preserves CRLF line endings', () => {
     const input = '---\r\ntitle: A\r\n---\r\n\r\nBody\r\n'
     const { content } = applyFrontmatterPatch(input, { set: { status: 'live' } })

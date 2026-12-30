@@ -392,7 +392,18 @@ export function applyFrontmatterPatch(
     }
     const lastPair = doc.contents.items.at(-1)
     const lastRange = lastPair ? pairRange(lastPair) : null
-    trailingTrivia = lastRange ? originalBlock.slice(lastRange[1]) : originalBlock
+    if (lastRange) {
+      trailingTrivia = originalBlock.slice(lastRange[1])
+    } else {
+      // An explicit empty map (`{}`) has no pair range. Treating the whole
+      // block as trailing trivia would append the old `{}` after the newly
+      // inserted pair and make the rendered YAML invalid. Keep only bytes
+      // after the empty map itself (for example a footer comment) and switch
+      // to block style before adding the first key.
+      const emptyMapEnd = doc.contents.range?.[1]
+      trailingTrivia = typeof emptyMapEnd === 'number' ? originalBlock.slice(emptyMapEnd) : ''
+      doc.contents.flow = false
+    }
   }
 
   applyPatchToDocument(doc, patch)
