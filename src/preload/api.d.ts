@@ -438,13 +438,7 @@ export interface PropertyOpRequest {
 
 /** Per-file outcome the preview predicts. */
 export type PropertyOpPlanAction =
-  | 'add'
-  | 'convert'
-  | 'rename'
-  | 'drop'
-  | 'unchanged'
-  | 'no-value'
-  | 'skip'
+  'add' | 'convert' | 'rename' | 'drop' | 'unchanged' | 'no-value' | 'skip'
 
 /** One file's row in the preview plan (values display-truncated). */
 export interface PropertyOpPlanEntry {
@@ -1099,13 +1093,7 @@ export interface UpdateCheckResult {
 /** Current status of the auto-updater. */
 export interface UpdateStatus {
   state:
-    | 'idle'
-    | 'checking'
-    | 'available'
-    | 'not-available'
-    | 'downloading'
-    | 'downloaded'
-    | 'error'
+    'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
   version?: string
   progress?: number
   error?: string
