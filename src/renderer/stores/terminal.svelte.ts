@@ -30,6 +30,19 @@ function shellName(shell: string): string {
   return parts[parts.length - 1] || shell
 }
 
+function collectionPath(root: string, relativePath: string): string {
+  const separator = root.includes('\\') && !root.includes('/') ? '\\' : '/'
+  const cleanRoot = root.replace(/[\\/]+$/, '')
+  const cleanRelative = relativePath.replace(/^[\\/]+|[\\/]+$/g, '').replace(/[\\/]/g, separator)
+  return cleanRelative ? `${cleanRoot}${separator}${cleanRelative}` : cleanRoot
+}
+
+function parentPath(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, '/')
+  const separatorIndex = normalized.lastIndexOf('/')
+  return separatorIndex < 0 ? '' : normalized.slice(0, separatorIndex)
+}
+
 class TerminalStore {
   terminals = $state<Record<string, TerminalMeta>>({})
 
@@ -210,8 +223,23 @@ class TerminalStore {
   }
 
   /** Spawn a fresh terminal in the bottom pane (Cmd+Shift+`). */
-  async newBottomTerminal(): Promise<void> {
+  async newBottomTerminal(useCurrentFileParent = false): Promise<void> {
+    if (useCurrentFileParent) {
+      const cwd = await this.resolveCurrentFileParentCwd()
+      await this.createTerminal(cwd ? { cwd } : undefined)
+      return
+    }
     await this.createTerminal()
+  }
+
+  /** Open a terminal at a file's parent folder, or at the folder itself. */
+  async createTerminalForCollectionPath(
+    collectionRoot: string,
+    relativePath: string,
+    isDirectory: boolean
+  ): Promise<void> {
+    const directory = isDirectory ? relativePath : parentPath(relativePath)
+    await this.createTerminal({ cwd: collectionPath(collectionRoot, directory) })
   }
 
   /** Close every terminal tab in the bottom pane (disposes the PTYs). */
@@ -458,6 +486,24 @@ class TerminalStore {
       return await api.getHomeDir()
     } catch {
       return ''
+    }
+  }
+
+  private async resolveCurrentFileParentCwd(): Promise<string | null> {
+    const focusedPath = workspace.selectedFilePath
+    const editorPath = workspace.paneOrder
+      .map((paneId) => workspace.panes[paneId]?.activeTabId)
+      .map((tabId) => (tabId ? workspace.tabs[tabId] : undefined))
+      .find((tab) => tab?.kind === 'document' && tab.origin === 'collection')
+    const filePath = focusedPath ?? (editorPath?.kind === 'document' ? editorPath.filePath : null)
+    if (!filePath) return null
+
+    try {
+      const collection = await window.api?.getActiveCollection()
+      if (!collection?.path) return null
+      return collectionPath(collection.path, parentPath(filePath))
+    } catch {
+      return null
     }
   }
 }

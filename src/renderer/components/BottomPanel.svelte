@@ -108,9 +108,9 @@
         <button
           type="button"
           class="panel-action"
-          title="New terminal"
-          aria-label="New terminal"
-          onclick={() => void terminalStore.createTerminal()}
+          title="New terminal (Shift: current file folder)"
+          aria-label="New terminal; hold Shift to use the current file folder"
+          onclick={(event) => void terminalStore.newBottomTerminal(event.shiftKey)}
         >
           <span class="material-symbols-outlined">terminal</span>
         </button>

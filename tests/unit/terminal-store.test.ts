@@ -153,6 +153,40 @@ describe('TerminalStore', () => {
       expect(bottomTabs()).toHaveLength(2)
       expect(mockApi.terminalCreate).toHaveBeenCalledTimes(2)
     })
+
+    it('uses the current document parent when requested', async () => {
+      workspace.openTab('notes/daily/today.md')
+
+      await terminalStore.newBottomTerminal(true)
+
+      expect(mockApi.terminalCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: '/proj/notes/daily' })
+      )
+    })
+
+    it('falls back to the collection root when there is no current document', async () => {
+      await terminalStore.newBottomTerminal(true)
+
+      expect(mockApi.terminalCreate).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/proj' }))
+    })
+  })
+
+  describe('createTerminalForCollectionPath', () => {
+    it('opens folders in their own context', async () => {
+      await terminalStore.createTerminalForCollectionPath('/proj', 'notes/daily', true)
+
+      expect(mockApi.terminalCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: '/proj/notes/daily' })
+      )
+    })
+
+    it('opens files in their parent folder context', async () => {
+      await terminalStore.createTerminalForCollectionPath('/proj', 'notes/daily/today.md', false)
+
+      expect(mockApi.terminalCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: '/proj/notes/daily' })
+      )
+    })
   })
 
   describe('killAllInBottomPane', () => {

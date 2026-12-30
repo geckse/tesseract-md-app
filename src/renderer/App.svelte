@@ -648,13 +648,13 @@
         preventDefault: true
       }),
 
-      // Cmd+Shift+` / Ctrl+Shift+`: New terminal in the bottom panel
+      // Cmd+Shift+` / Ctrl+Shift+`: New terminal at the current file's folder
       shortcutManager.register({
         key: '`',
         meta: true,
         shift: true,
         handler: () => {
-          void terminalStore.newBottomTerminal()
+          void terminalStore.newBottomTerminal(true)
         },
         preventDefault: true
       })

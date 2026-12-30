@@ -38,6 +38,7 @@
     ShardInfo
   } from '../types/cli'
   import { workspace } from '../stores/workspace.svelte'
+  import { terminalStore } from '../stores/terminal.svelte'
   import { syncFileStoresFromTab } from '../stores/files'
   import {
     calculateVirtualListState,
@@ -599,6 +600,15 @@
     } catch (err) {
       console.error('Reveal in folder failed:', err, 'path:', absolutePath)
     }
+  }
+
+  function handleOpenInTerminal() {
+    if (contextMenuPath === null || !currentActiveCollection) return
+    const path = contextMenuPath
+    const isDirectory = contextMenuIsDir
+    const collectionRoot = currentActiveCollection.path
+    closeContextMenu()
+    void terminalStore.createTerminalForCollectionPath(collectionRoot, path, isDirectory)
   }
 
   async function handleReindexFile() {
@@ -1487,6 +1497,10 @@
       <button role="menuitem" class="context-menu-item" onclick={handleContextMenuNewFolder}>
         <span class="material-symbols-outlined">create_new_folder</span>
         New Folder
+      </button>
+      <button role="menuitem" class="context-menu-item" onclick={handleOpenInTerminal}>
+        <span class="material-symbols-outlined">terminal</span>
+        Open in Terminal
       </button>
       {#if !contextMenuPath && currentActiveScopePath}
         <div class="context-menu-separator" role="separator"></div>

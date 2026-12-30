@@ -55,6 +55,7 @@ import {
   syncGraphStoresFromTab
 } from '../../src/renderer/stores/graph'
 import { workspace } from '../../src/renderer/stores/workspace.svelte'
+import { terminalStore } from '../../src/renderer/stores/terminal.svelte'
 import { cliFeatures } from '../../src/renderer/lib/cli-features.svelte'
 import {
   activeShardId,
@@ -607,6 +608,22 @@ describe('FileTree component', () => {
     await vi.waitFor(() => {
       expect(mockApi.createFile).toHaveBeenCalledWith('/test/docs/keyboard-guide.md', '')
     })
+  })
+
+  it('opens a terminal with the right-clicked folder context', async () => {
+    setActiveCollection()
+    fileTree.set(sampleTree)
+    const createTerminal = vi
+      .spyOn(terminalStore, 'createTerminalForCollectionPath')
+      .mockResolvedValue(undefined)
+
+    render(FileTree)
+    const docsRow = screen.getByText('docs').closest('button')!
+    await fireEvent.contextMenu(docsRow, { clientX: 20, clientY: 20 })
+    await fireEvent.click(screen.getByRole('menuitem', { name: /Open in Terminal/ }))
+
+    expect(createTerminal).toHaveBeenCalledWith('/test', 'docs', true)
+    createTerminal.mockRestore()
   })
 
   it('offers Shard creation for a folder without a Shard definition', async () => {
